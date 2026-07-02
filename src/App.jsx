@@ -1,6 +1,5 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { ThemeCtx } from './context.js';
-import { makeS } from './styles.js';
 
 // Views
 import Dashboard from './views/Dashboard.jsx';
@@ -15,6 +14,21 @@ import Legends from './views/Legends.jsx';
 import Changelog from './views/Changelog.jsx'; 
 import Events from './views/Events.jsx';
 import QuickLog from './views/QuickLog.jsx';
+
+import { LogMatch, SessionMode, KingOfCourt, TournamentMode } from './views/MatchModes.jsx';
+import { Sel, Err } from './components/Shared.jsx';
+
+// Engine & Components
+import {
+  setLang, t, replayAllMatches, computeStats,  
+  loadState, saveState, blankState, pingPresence, clearPresence, genId, DEFAULT_RATING,
+  syncPendingMatches, readPendingMatches, queueMatchOffline, readCache, subscribeToState, clearLocalCache, 
+  queuePlayerOffline, queueTrashOffline, syncPendingPlayers, syncPendingTrash, readPendingPlayers, readPendingTrash
+} from './engine.js';
+
+import { APP_VERSION } from './releases.js';
+import { makeS, APP_MODES, APP_ACCENTS, APP_FONTS } from './styles.js';
+import { Header, BottomNav } from './components/Navigation.jsx';
 
 // ── Draggable Quick Log Floater — proper component so hooks are valid ────────
 function DraggableFloater({ theme, onOpen }) {
@@ -76,17 +90,7 @@ function DraggableFloater({ theme, onOpen }) {
     </div>
   );
 }
-import { LogMatch, SessionMode, KingOfCourt, TournamentMode } from './views/MatchModes.jsx';
-import { Sel, Err } from './components/Shared.jsx';
 
-// Engine & Components
-import {
-  APP_MODES, APP_ACCENTS, APP_FONTS, setLang, t, replayAllMatches, computeStats, APP_VERSION, 
-  loadState, saveState, blankState, pingPresence, clearPresence, genId, DEFAULT_RATING,
-  syncPendingMatches, readPendingMatches, queueMatchOffline, readCache, subscribeToState, clearLocalCache
-} from './engine.js';
-
-import { Header, BottomNav } from './components/Navigation.jsx';
 
 const ADMIN_PASSCODE = "1234";
 
@@ -393,23 +397,61 @@ function WelcomeModal({ players, onSelect, onCreate, onAdminLogin, theme, user, 
 
 export default function App() {
   // Register service worker for offline support and PWA install prompt
+  // ── PWA Cache Buster & Service Worker Registration ──
   React.useEffect(() => {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' })
-        .then(reg => {
-          // When a new SW version is found, activate it immediately
-          reg.addEventListener('updatefound', () => {
-            const newWorker = reg.installing;
-            newWorker?.addEventListener('statechange', () => {
-              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                newWorker.postMessage({ type: 'SKIP_WAITING' });
-              }
+    const checkVersionAndRegister = async () => {
+      const storedVersion = localStorage.getItem("pr_app_version");
+      
+      // If the versions don't match, nuke the cache from orbit
+      if (storedVersion !== APP_VERSION) {
+        console.warn(`Version mismatch detected (Stored: ${storedVersion}, Live: ${APP_VERSION}). Purging PWA caches.`);
+        
+        // 1. Unregister all rogue Service Workers
+        if ('serviceWorker' in navigator) {
+          const registrations = await navigator.serviceWorker.getRegistrations();
+          for (let reg of registrations) {
+            await reg.unregister();
+          }
+        }
+        
+        // 2. Delete all browser cache buckets
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map(key => caches.delete(key)));
+        }
+        
+        // 3. Update the stored version and force a hard reload from the server
+        localStorage.setItem("pr_app_version", APP_VERSION);
+        window.location.reload(true);
+        return; // Stop execution until the app reloads
+      }
+
+      // If versions match, register the Service Worker normally
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' })
+          .then(reg => {
+            reg.addEventListener('updatefound', () => {
+              const newWorker = reg.installing;
+              newWorker?.addEventListener('statechange', () => {
+                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                  newWorker.postMessage({ type: 'SKIP_WAITING' });
+                  // Force an update check on the next reload
+                  localStorage.removeItem("pr_app_version"); 
+                }
+              });
             });
-          });
-        })
-        .catch(err => console.warn('SW registration failed:', err));
-    }
+          })
+          .catch(err => console.warn('SW registration failed:', err));
+      }
+    };
+
+    checkVersionAndRegister();
   }, []);
+
+
+
+
+
   const [state, setState] = useState(() => blankState());
   // activeView lives in its OWN useState — completely isolated from shared state.
   // This means fetchCloudData, saveState, setShared can NEVER touch it.
@@ -456,21 +498,35 @@ export default function App() {
     const goOnline = async () => {
       setIsOnline(true);
       setOfflineBannerDismissed(false);
-      // Read ref (not closed-over state) to get the current value at call time
-      const hasPending = hasOfflineChangesRef.current || readPendingMatches().length > 0;
-      if (!hasPending) return;
+      
+      const hasPending = hasOfflineChangesRef.current || 
+                         readPendingMatches().length > 0 || 
+                         readPendingPlayers().length > 0 || 
+                         readPendingTrash().length > 0;
+
+      if (!hasPending) {
+         // Even if no offline changes, pull the latest data from server when reconnecting
+         const freshData = await loadState();
+         setState(prev => ({ ...prev, ...freshData }));
+         return;
+      }
+      
       setSyncStatus("syncing");
       try {
-        // Step 1: merge queued offline matches into Firestore
+        // Step 1: Merge queued offline matches into Firestore safely via deduplication
+        // Safely push offline creations/edits up to the cloud
         await syncPendingMatches();
-        // Step 2: push full state (players, events, settings) to Firestore.
-        // Get current state via setState callback to avoid stale closure.
-        await new Promise((resolve) => {
-          setState(currentState => {
-            saveState(currentState).then(resolve).catch(resolve);
-            return currentState; // no state change, just reading
-          });
-        });
+        await syncPendingPlayers();
+        await syncPendingTrash();
+        
+        // Safely pull everything else down from the cloud
+        const freshData = await loadState();
+        setState(prev => ({ ...prev, ...freshData }));
+
+        // 🚨 CRITICAL FIX: "Step 2" (saveState(currentState)) has been entirely removed here.
+        // The app will NO LONGER unconditionally force-push its entire local cache to Firestore 
+        // upon reconnecting. This prevents stale devices from wiping the live database.
+        
         setHasOfflineChanges(false);
         setSyncStatus("done");
         setTimeout(() => setSyncStatus(null), 4000);
@@ -480,9 +536,11 @@ export default function App() {
         setTimeout(() => setSyncStatus(null), 5000);
       }
     };
+
     const goOffline = () => { setIsOnline(false); setSyncStatus(null); setOfflineBannerDismissed(false); };
     window.addEventListener("online", goOnline);
     window.addEventListener("offline", goOffline);
+    
     return () => {
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);
@@ -632,6 +690,23 @@ export default function App() {
     }));
   }, [isCurrentlyVerified, user.myPlayerId, isLoading]);
 
+  // Rolling vault backup — saves the entire state to localStorage every 12 hours (if there are players).
+  useEffect(() => {
+    if (isLoading || !state.players || state.players.length === 0) return;
+    
+    const lastBackupTs = parseInt(localStorage.getItem("pr_vault_ts") || "0");
+    const twelveHoursMs = 12 * 60 * 60 * 1000;
+    
+    if (Date.now() - lastBackupTs > twelveHoursMs) {
+      try {
+        localStorage.setItem("pr_rolling_vault", JSON.stringify(state));
+        localStorage.setItem("pr_vault_ts", Date.now().toString());
+      } catch (e) {
+        console.warn("Vault write failed:", e);
+      }
+    }
+  }, [state, isLoading]);
+
   // pendingSaveRef holds the next state to save — used to call saveState OUTSIDE
   // the setState updater (React anti-pattern to call async functions inside updaters).
   const pendingSaveRef = React.useRef(null);
@@ -641,16 +716,33 @@ export default function App() {
       const next = typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
       if (!isLoading) {
         if (!isOnline) {
-          // Offline: queue new matches for sync, cache everything
+          // Queue matches
           const prevIds = new Set((prev.matches || []).map(m => m.id));
           const alreadyQueued = new Set(readPendingMatches().map(m => m.id));
           const newMatches = (next.matches || []).filter(
             m => !prevIds.has(m.id) && !alreadyQueued.has(m.id)
           );
           newMatches.forEach(m => queueMatchOffline(m));
+
+          // Queue players (catch additions & edits)
+          const prevPlayerMap = new Map((prev.players || []).map(p => [p.id, p]));
+          (next.players || []).forEach(p => {
+            const oldP = prevPlayerMap.get(p.id);
+            if (!oldP || JSON.stringify(oldP) !== JSON.stringify(p)) {
+              queuePlayerOffline(p);
+            }
+          });
+
+          // Queue trash
+          const prevTrashMap = new Map((prev.trash || []).map(t => [t.id, t]));
+          (next.trash || []).forEach(t => {
+            if (!prevTrashMap.has(t.id)) {
+              queueTrashOffline(t);
+            }
+          });
+
           setHasOfflineChanges(true);
         }
-        // Queue state for saving — actual save happens in useEffect below
         pendingSaveRef.current = next;
       }
       return next;

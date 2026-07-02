@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { t, RELEASES } from '../engine.js';
+// Corrected imports for Changelog.jsx
+import { RELEASES } from '../releases.js'; // Version data comes from here
+import { t } from '../engine.js';          // Translation function comes through here
 import { makeS } from '../styles.js';
 import { Sec } from '../components/Shared.jsx';
 

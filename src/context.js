@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import { APP_MODES, APP_ACCENTS } from './engine.js';
+import { APP_MODES, APP_ACCENTS } from './styles.js';
 
 export const ThemeCtx = createContext({ 
   ...APP_MODES[0], 

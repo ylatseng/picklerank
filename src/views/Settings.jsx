@@ -1,10 +1,11 @@
 import React, { useState, useRef } from 'react';
-import { t, setLang, APP_MODES, APP_ACCENTS, APP_FONTS, processImage, APP_VERSION, APP_UPDATED, blankState, clearLocalCache } from '../engine.js';
-import { makeS } from '../styles.js';
+import { t, setLang, processImage, blankState, clearLocalCache } from '../engine.js';
 import { Sec, Err, ConfirmInline, Sel, PinManager } from '../components/Shared.jsx';
 import { doc, setDoc } from "firebase/firestore";
 import { db } from "../engine";
 import TestDashboard from '../components/TestDashboard.jsx';
+import { makeS, APP_MODES, APP_ACCENTS, APP_FONTS } from '../styles.js';
+import { APP_VERSION , APP_UPDATED} from '../releases.js';
 
 // ── Proper component for inline name editing (avoids Hook-in-IIFE) ────────────
 function NameEditor({ player, myPlayerId, theme, z, S, setShared, t }) {
