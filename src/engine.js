@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc, updateDoc, onSnapshot } from "firebase/firestore"; 
+import { doc, getDoc, getDocs, updateDoc, onSnapshot, collection, writeBatch, deleteField } from "firebase/firestore"; 
 import { db } from "./firebase.js";
 // Re-export translation functions so the rest of the app doesn't need path updates
 export { TRANSLATIONS, setLang, getLang, t, fmtDate} from './translations.js';
@@ -444,6 +444,7 @@ export function blankState() {
     matches: [],
     savedGroups: [],
     trash: [], 
+    events: [],
     presence: {},
     activeView: "dashboard",
     logoText: "LS",
@@ -453,16 +454,76 @@ export function blankState() {
   };
 }
 
-// THE FIX: Filters out user-specific local settings before saving to Cloud
-const getSharedState = (state) => {
-  const { 
-    isAdmin, langId, modeId, accentId, fontId, zoomLevel,
-    favoredPlayerIds, // per-user star list — never synced to Firebase
-    activeView,       // navigation state — purely local, never persisted to Firestore
-    ...sharedData 
-  } = state;
-  return sharedData;
-};
+// ─── Subcollection-based storage ──────────────────────────────────────────────
+// players / matches / trash / events are each stored as their OWN document
+// inside a Firestore subcollection, instead of as one big array field on a
+// single document. This is the structural fix for the "player B wipes player
+// A's match" bug: two clients writing at the same time now touch two
+// different documents instead of both overwriting the same array field.
+//
+// Everything else (savedGroups, presence, logoText, logoData, adminPass,
+// leaderboardFormat, compareIds) is small, low-churn, and stays on the main
+// doc — but is still only ever written as a targeted field patch, never as a
+// full-document overwrite.
+const COLLECTION_FIELDS = ["players", "matches", "trash", "events"];
+const SETTINGS_FIELDS = ["savedGroups", "presence", "logoText", "logoData", "adminPass", "leaderboardFormat", "compareIds"];
+
+function subRef(name) {
+  return collection(db, "picklerank", DB_DOC_ID, name);
+}
+
+// Firestore does not allow an array to directly contain another array as an
+// element (e.g. teams: [["p1","p2"], ["p3","p4"]] is rejected). The old code
+// dodged this by storing matches as one big JSON *string*, which hid the
+// nested-array structure from Firestore entirely. Now that each match is a
+// real document, we need to encode/decode nested arrays ourselves:
+// on the way in, any array found as an element of another array gets wrapped
+// as { __arr: [...] }; on the way out, that wrapper is unwrapped back to a
+// plain array. Recursive, so it's safe regardless of nesting depth or which
+// field it shows up in.
+function encodeForFirestore(value) {
+  if (Array.isArray(value)) {
+    return value.map(v => Array.isArray(v) ? { __arr: encodeForFirestore(v) } : encodeForFirestore(v));
+  }
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const k in value) out[k] = encodeForFirestore(value[k]);
+    return out;
+  }
+  return value;
+}
+
+function decodeFromFirestore(value) {
+  if (Array.isArray(value)) {
+    return value.map(v => decodeFromFirestore(v));
+  }
+  if (value && typeof value === "object") {
+    if (Object.prototype.hasOwnProperty.call(value, "__arr") && Object.keys(value).length === 1) {
+      return decodeFromFirestore(value.__arr);
+    }
+    const out = {};
+    for (const k in value) out[k] = decodeFromFirestore(value[k]);
+    return out;
+  }
+  return value;
+}
+
+// Diff two id-keyed arrays. Returns which items need to be written (new or
+// changed) and which ids need to be deleted (present before, gone now).
+function diffById(prevList, nextList) {
+  const prevMap = new Map((prevList || []).map(x => [String(x.id), x]));
+  const nextMap = new Map((nextList || []).map(x => [String(x.id), x]));
+  const changed = [];
+  for (const [id, item] of nextMap) {
+    const old = prevMap.get(id);
+    if (!old || JSON.stringify(old) !== JSON.stringify(item)) changed.push(item);
+  }
+  const deletedIds = [];
+  for (const id of prevMap.keys()) {
+    if (!nextMap.has(id)) deletedIds.push(id);
+  }
+  return { changed, deletedIds };
+}
 
 // ─── Offline-aware State Persistence ─────────────────────────────────────────
 //
@@ -541,22 +602,24 @@ export function queuePlayerOffline(player) {
   else pending.push(player); // Add if new offline
   writePendingPlayers(pending);
 }
+// Write a batch of items to a subcollection, one document per item, keyed by
+// item.id. Chunked to Firestore's 500-operation-per-batch limit.
+async function writeItemsToCollection(name, items) {
+  for (let i = 0; i < items.length; i += 450) {
+    const chunk = items.slice(i, i + 450);
+    const batch = writeBatch(db);
+    chunk.forEach(item => batch.set(doc(db, "picklerank", DB_DOC_ID, name, String(item.id)), encodeForFirestore(item)));
+    await batch.commit();
+  }
+}
+
 export async function syncPendingPlayers() {
   const pending = readPendingPlayers();
   if (pending.length === 0) return 0;
   try {
-    const docRef = doc(db, "picklerank", DB_DOC_ID);
-    const docSnap = await getDoc(docRef);
-    if (!docSnap.exists()) return 0;
-    const data = docSnap.data();
-    const existing = data.players || [];
-    
-    // Merge offline players into cloud players (overwriting by ID)
-    const existingMap = new Map(existing.map(p => [p.id, p]));
-    pending.forEach(p => existingMap.set(p.id, p)); 
-    const merged = Array.from(existingMap.values());
-    
-    await setDoc(docRef, { players: merged }, { merge: true });
+    // Each player is its own document — just write them. No read-modify-write,
+    // so there's nothing for a concurrent writer to collide with.
+    await writeItemsToCollection("players", pending);
     clearPendingPlayers();
     return pending.length;
   } catch (e) {
@@ -586,17 +649,7 @@ export async function syncPendingTrash() {
   const pending = readPendingTrash();
   if (pending.length === 0) return 0;
   try {
-    const docRef = doc(db, "picklerank", DB_DOC_ID);
-    const docSnap = await getDoc(docRef);
-    if (!docSnap.exists()) return 0;
-    const data = docSnap.data();
-    const existing = typeof data.trash === "string" ? JSON.parse(data.trash) : (data.trash || []);
-    
-    const existingMap = new Map(existing.map(t => [t.id, t]));
-    pending.forEach(t => existingMap.set(t.id, t));
-    const merged = Array.from(existingMap.values());
-    
-    await setDoc(docRef, { trash: JSON.stringify(merged) }, { merge: true });
+    await writeItemsToCollection("trash", pending);
     clearPendingTrash();
     return pending.length;
   } catch (e) {
@@ -606,45 +659,151 @@ export async function syncPendingTrash() {
 }
 
 // Real-time Firestore listener — restores live sync between devices.
-// Returns an unsubscribe function. Call it on component unmount.
-// Parses compressed fields the same way loadState does.
+// Subscribes to the main settings doc PLUS each of the four subcollections
+// (players/matches/trash/events) independently, and re-emits the merged
+// state on every change from any of them. Returns an unsubscribe function
+// that tears down all five listeners.
 export function subscribeToState(onChange) {
-  const docRef = doc(db, "picklerank", DB_DOC_ID);
-  const unsub = onSnapshot(docRef, (docSnap) => {
-    if (!docSnap.exists()) return;
-    try {
-      const data = { ...docSnap.data() };
-      if (typeof data.matches === "string") data.matches = JSON.parse(data.matches);
-      if (typeof data.trash   === "string") data.trash   = JSON.parse(data.trash);
-      // NOTE: do NOT call writeCache here. saveState() owns the localStorage cache
-      // and always writes synchronously before any Firestore call. Writing cache
-      // from a snapshot could overwrite newer local data with an older Firestore
-      // snapshot that arrived before a pending saveState() write completed.
-      onChange(data);
-    } catch (e) {
-      console.warn("subscribeToState: parse error", e);
+  const merged = blankState();
+
+  const emit = () => onChange({ ...merged });
+
+  const mainRef = doc(db, "picklerank", DB_DOC_ID);
+  const unsubMain = onSnapshot(mainRef, (snap) => {
+    if (snap.exists()) {
+      const data = snap.data();
+      // Whitelist: only pull known settings fields off the main doc. This
+      // guards against stale legacy fields (the old whole-array players/
+      // matches/trash blobs) still sitting on that doc from before the
+      // subcollection migration.
+      SETTINGS_FIELDS.forEach(key => { if (data[key] !== undefined) merged[key] = decodeFromFirestore(data[key]); });
     }
-  }, (err) => {
-    console.warn("subscribeToState: Firestore error", err);
-  });
-  return unsub;
+    emit();
+  }, (err) => console.warn("subscribeToState[settings]:", err));
+
+  const unsubs = COLLECTION_FIELDS.map(name =>
+    onSnapshot(subRef(name), (snap) => {
+      merged[name] = snap.docs.map(d => decodeFromFirestore(d.data()));
+      emit();
+    }, (err) => console.warn(`subscribeToState[${name}]:`, err))
+  );
+
+  return () => { unsubMain(); unsubs.forEach(u => u()); };
 }
 
-export async function saveState(state) {
+// Diff-based save: compares `prevShared` (the last state we know this client
+// already reflected) against `nextShared` (the new local state) and writes
+// ONLY the players/matches/trash/events that actually changed or were
+// removed, plus only the settings fields that changed. Every write targets a
+// single document — never a whole array/collection — so two clients saving
+// at nearly the same time can never wipe each other's data, even if one of
+// them is working from a slightly stale snapshot.
+export async function saveState(nextShared, prevShared) {
   // Write to localStorage cache FIRST — synchronously — before any async network call.
-  // This ensures data survives if the user closes the app before Firestore responds.
-  writeCache(state);
+  writeCache(nextShared);
+
+  const prev = prevShared || blankState();
+  const next = nextShared || blankState();
+
   try {
-    const docRef = doc(db, "picklerank", DB_DOC_ID);
-    const sharedOnly = getSharedState(state);
-    const safeState = { ...sharedOnly };
-    if (Array.isArray(safeState.matches)) safeState.matches = JSON.stringify(safeState.matches);
-    if (Array.isArray(safeState.trash))   safeState.trash   = JSON.stringify(safeState.trash);
-    await setDoc(docRef, safeState, { merge: true });
+    const allChanges = [];
+    for (const name of COLLECTION_FIELDS) {
+      const { changed, deletedIds } = diffById(prev[name], next[name]);
+      changed.forEach(item => allChanges.push({ type: "set", ref: doc(db, "picklerank", DB_DOC_ID, name, String(item.id)), data: encodeForFirestore(item) }));
+      deletedIds.forEach(id => allChanges.push({ type: "delete", ref: doc(db, "picklerank", DB_DOC_ID, name, String(id)) }));
+    }
+
+    const settingsPatch = {};
+    for (const key of SETTINGS_FIELDS) {
+      if (JSON.stringify(prev[key]) !== JSON.stringify(next[key])) {
+        settingsPatch[key] = next[key] === undefined ? null : next[key];
+      }
+    }
+    if (Object.keys(settingsPatch).length > 0) {
+      allChanges.push({ type: "set", ref: doc(db, "picklerank", DB_DOC_ID), data: encodeForFirestore(settingsPatch), merge: true });
+    }
+
+    // Firestore batches cap at 500 ops, so chunk defensively (e.g. "clear all data").
+    for (let i = 0; i < allChanges.length; i += 450) {
+      const chunk = allChanges.slice(i, i + 450);
+      const batch = writeBatch(db);
+      chunk.forEach(op => op.type === "set" ? batch.set(op.ref, op.data, op.merge ? { merge: true } : undefined) : batch.delete(op.ref));
+      await batch.commit();
+    }
   } catch (e) {
     // Offline or error — cache was already written above, so data is safe.
     console.warn("saveState: Firestore unavailable, data cached locally:", e.message);
   }
+}
+
+// ─── ONE-TIME MIGRATION ────────────────────────────────────────────────────────
+// Moves the OLD schema (players array + matches/trash JSON strings, all on the
+// single main_group doc) into the NEW schema (one document per item, in
+// players/matches/trash/events subcollections). Safe to call more than once —
+// it skips any collection that already has documents in it, and it removes
+// the legacy fields from the main doc once migrated so they can't be read by
+// mistake later. Call this once (e.g. from the browser console:
+// `import('./engine.js').then(m => m.migrateToSubcollections())`) after
+// deploying this version, BEFORE anyone starts using the app again.
+export async function migrateToSubcollections() {
+  const mainRef = doc(db, "picklerank", DB_DOC_ID);
+  const mainSnap = await getDoc(mainRef);
+  if (!mainSnap.exists()) return { migrated: false, reason: "main doc does not exist" };
+  const legacy = mainSnap.data();
+
+  const results = {};
+  for (const name of COLLECTION_FIELDS) {
+    const existingSnap = await getDocs(subRef(name));
+    if (!existingSnap.empty) {
+      results[name] = `skipped — ${existingSnap.size} docs already exist`;
+      continue;
+    }
+    let items = legacy[name];
+    if (typeof items === "string") {
+      try { items = JSON.parse(items); } catch { items = []; }
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      results[name] = "skipped — no legacy data found";
+      continue;
+    }
+    await writeItemsToCollection(name, items);
+    results[name] = `migrated ${items.length} items`;
+  }
+
+  // Remove legacy fields from the main doc so they never shadow the new data.
+  const deletion = {};
+  COLLECTION_FIELDS.forEach(name => { if (legacy[name] !== undefined) deletion[name] = deleteField(); });
+  if (Object.keys(deletion).length > 0) {
+    await updateDoc(mainRef, deletion);
+  }
+
+  console.info("migrateToSubcollections results:", results);
+  return { migrated: true, results };
+}
+
+// One-time cleanup: strips any field on the main doc that isn't in
+// SETTINGS_FIELDS. An older version of the app accidentally synced local-only
+// settings (accentId, activeView, favoredPlayerIds, fontId, historyPlayerId,
+// isAdmin, langId, etc.) up to Firestore — this removes that leftover cruft
+// so the doc only contains what's actually meant to be shared. Safe to run
+// more than once; it's a no-op if there's nothing stray left. Run it once
+// from the browser console the same way as migrateToSubcollections:
+// `import('./engine.js').then(m => m.cleanupStrayMainDocFields().then(console.log))`
+export async function cleanupStrayMainDocFields() {
+  const mainRef = doc(db, "picklerank", DB_DOC_ID);
+  const mainSnap = await getDoc(mainRef);
+  if (!mainSnap.exists()) return { cleaned: false, reason: "main doc does not exist" };
+  const data = mainSnap.data();
+
+  const strayKeys = Object.keys(data).filter(key => !SETTINGS_FIELDS.includes(key));
+  if (strayKeys.length === 0) return { cleaned: true, removed: [] };
+
+  const deletion = {};
+  strayKeys.forEach(key => { deletion[key] = deleteField(); });
+  await updateDoc(mainRef, deletion);
+
+  console.info("cleanupStrayMainDocFields removed:", strayKeys);
+  return { cleaned: true, removed: strayKeys };
 }
 
 export async function loadState() {
@@ -654,22 +813,30 @@ export async function loadState() {
     if (cached) return cached;
     return blankState();
   }
-  // Online: try Firestore with a 5-second timeout (was 8s — too slow)
+  // Online: try Firestore with a timeout — fetching 1 doc + 4 subcollections in parallel
   try {
-    const docRef = doc(db, "picklerank", DB_DOC_ID);
-    const fetchPromise = getDoc(docRef);
+    const mainRef = doc(db, "picklerank", DB_DOC_ID);
+    const fetchPromise = Promise.all([
+      getDoc(mainRef),
+      ...COLLECTION_FIELDS.map(name => getDocs(subRef(name)))
+    ]);
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Firestore timeout")), 5000)
+      setTimeout(() => reject(new Error("Firestore timeout")), 8000)
     );
-    const docSnap = await Promise.race([fetchPromise, timeoutPromise]);
-    if (docSnap.exists()) {
-      const data = docSnap.data();
-      if (typeof data.matches === "string") data.matches = JSON.parse(data.matches);
-      if (typeof data.trash   === "string") data.trash   = JSON.parse(data.trash);
-      writeCache(data); // keep cache fresh
-      return data;
+    const [mainSnap, ...collectionSnaps] = await Promise.race([fetchPromise, timeoutPromise]);
+
+    const data = blankState();
+    if (mainSnap.exists()) {
+      const mainData = mainSnap.data();
+      // Whitelist: only pull known settings fields — see note in subscribeToState.
+      SETTINGS_FIELDS.forEach(key => { if (mainData[key] !== undefined) data[key] = decodeFromFirestore(mainData[key]); });
     }
-    return blankState();
+    COLLECTION_FIELDS.forEach((name, i) => {
+      data[name] = collectionSnaps[i].docs.map(d => decodeFromFirestore(d.data()));
+    });
+
+    writeCache(data); // keep cache fresh
+    return data;
   } catch (e) {
     // Network error or timeout — use localStorage cache
     console.warn("loadState: Firestore unavailable, using local cache:", e.message);
@@ -679,32 +846,24 @@ export async function loadState() {
   }
 }
 
-// Merge queued offline matches into Firestore state and clear the queue.
-// Called by App.jsx when isOnline flips true.
+// Merge queued offline matches into Firestore and clear the queue.
+// Called by App.jsx when isOnline flips true. Each match is its own document,
+// so this is a plain write — no read-modify-write, no dedup risk.
 export async function syncPendingMatches() {
   const pending = readPendingMatches();
   if (pending.length === 0) return 0;
   try {
-    const docRef = doc(db, "picklerank", DB_DOC_ID);
-    const docSnap = await getDoc(docRef);
-    if (!docSnap.exists()) return 0;
-    const data = docSnap.data();
-    const existing = typeof data.matches === "string" ? JSON.parse(data.matches) : (data.matches || []);
-    // Merge: only add matches whose IDs don't already exist in Firestore
-    const existingIds = new Set(existing.map(m => m.id));
-    const newMatches = pending.filter(m => !existingIds.has(m.id));
-    if (newMatches.length === 0) { clearPendingMatches(); return 0; }
-    const merged = [...existing, ...newMatches].sort((a, b) => new Date(a.date) - new Date(b.date));
-    const mergedStr = JSON.stringify(merged);
-    await setDoc(docRef, { matches: mergedStr }, { merge: true });
+    await writeItemsToCollection("matches", pending);
     clearPendingMatches();
-    // Update local cache with the merged state so a page refresh shows correct data
+    // Update local cache with the merged matches so a page refresh shows correct data
     try {
-      const cached = readCache() || {};
-      cached.matches = merged;
+      const cached = readCache() || blankState();
+      const map = new Map((cached.matches || []).map(m => [String(m.id), m]));
+      pending.forEach(m => map.set(String(m.id), m));
+      cached.matches = Array.from(map.values());
       writeCache(cached);
     } catch {}
-    return newMatches.length;
+    return pending.length;
   } catch (e) {
     console.error("syncPendingMatches failed:", e);
     return 0;

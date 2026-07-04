@@ -32,5 +32,11 @@ export default defineConfig({
       }
     })
   ],
-  // Put any other config settings you had on line 11 here (like server or build settings)
+  server: {
+    // Vite blocks requests whose Host header isn't localhost or in this list.
+    // Needed so a Cloudflare Quick Tunnel (random *.trycloudflare.com URL) can
+    // reach the dev server for phone/offline testing. Dev-only — has no
+    // effect on the production build.
+    allowedHosts: ['.trycloudflare.com'],
+  },
 });

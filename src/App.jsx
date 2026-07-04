@@ -707,8 +707,16 @@ export default function App() {
     }
   }, [state, isLoading]);
 
-  // pendingSaveRef holds the next state to save — used to call saveState OUTSIDE
-  // the setState updater (React anti-pattern to call async functions inside updaters).
+  // pendingSaveRef holds { base, next } — `base` is the state as it was
+  // BEFORE the first not-yet-saved change, `next` is the latest state.
+  // saveState() diffs base -> next to figure out exactly which
+  // players/matches/trash/events changed, so it only ever writes the
+  // documents that actually changed instead of the whole collection.
+  // `base` is captured once and held across multiple setShared() calls that
+  // land in the same render batch (React applies each updater in sequence,
+  // so `next` here is always the freshest state) — this way even several
+  // rapid edits before the save effect flushes are diffed correctly against
+  // the last known-saved snapshot, not against each other.
   const pendingSaveRef = React.useRef(null);
 
   const setShared = useCallback((updater) => {
@@ -743,18 +751,22 @@ export default function App() {
 
           setHasOfflineChanges(true);
         }
-        pendingSaveRef.current = next;
+        if (!pendingSaveRef.current) {
+          pendingSaveRef.current = { base: prev, next };
+        } else {
+          pendingSaveRef.current.next = next;
+        }
       }
       return next;
     });
   }, [isLoading, isOnline]);
 
   // Save state outside setState updater — avoids async side-effects in render
-  // FIX: Added dependency array to stop the unbounded execution loop
   React.useEffect(() => {
     if (pendingSaveRef.current && !isLoading) {
-      saveState(pendingSaveRef.current);
+      const { base, next } = pendingSaveRef.current;
       pendingSaveRef.current = null;
+      saveState(next, base);
     }
   }, [state, isLoading]);
 

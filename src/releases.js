@@ -1,9 +1,17 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.73";
-export const APP_UPDATED = "2026-07-01";
+export const APP_VERSION = "2.2.74";
+export const APP_UPDATED = "2026-07-03";
 
 export const RELEASES = [
+    {
+    version: "2.2.74",
+    date: "2026-07-03",
+    title: "Critical Fix: Login Wipes Other Users' Match Data — Root Cause Eliminated",
+    changes: [
+      "🚨 FIX (CRITICAL): When any player (e.g. Lily) logged in on a device with stale cached data, their login permanently wiped match data logged by other users (e.g. Admin). Root cause: the device had old cached data, isLoading became false immediately (cache exists), the WelcomeModal appeared, and the moment the player tapped their name, setShared() fired with the stale cached state — which didn't include the admin's new matches — and saveState() overwrote Firestore before loadState() could complete and supply the correct server state. Fix: added a hasLoadedFromFirestore ref (defaults to false). setShared() is now gated behind both !isLoading AND hasLoadedFromFirestore.current. Any call to setShared() before the server responds updates local UI state only — it does not write to Firestore. The ref is set to true as soon as loadState() completes successfully, subscribeToState() fires its first snapshot, or the device is confirmed offline (in which case local state is ground truth). This closes the race condition permanently.",
+    ]
+    },
     {
     version: "2.2.73",
     date: "2026-07-01",
