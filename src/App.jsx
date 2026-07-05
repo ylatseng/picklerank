@@ -282,7 +282,7 @@ function WelcomeModal({ players, onSelect, onCreate, onAdminLogin, theme, user, 
   const sortedPlayers = [...players].sort((a,b) => a.name.localeCompare(b.name));
 
   return (
-    <div style={{position:"fixed", inset:0, background:"rgba(0,0,0,0.85)", zIndex:9999, overflowY:"auto", padding:`calc(${Math.min(16*z, 20)}px + env(safe-area-inset-top)) calc(${Math.min(14*z, 16)}px + env(safe-area-inset-right)) calc(${Math.min(16*z, 20)}px + env(safe-area-inset-bottom)) calc(${Math.min(14*z, 16)}px + env(safe-area-inset-left))`, boxSizing:"border-box"}}>
+    <div style={{position:"fixed", inset:0, background:"rgba(0,0,0,0.85)", zIndex:9999, overflowY:"auto", overflowX:"hidden", padding:`calc(${Math.min(16*z, 20)}px + env(safe-area-inset-top)) calc(${Math.min(14*z, 16)}px + env(safe-area-inset-right)) calc(${Math.min(16*z, 20)}px + env(safe-area-inset-bottom)) calc(${Math.min(14*z, 16)}px + env(safe-area-inset-left))`, boxSizing:"border-box"}}>
       <div style={{background:theme.card, border:`1px solid ${theme.border}`, borderRadius:Math.min(16*z,16), padding:Math.min(24*z,20), width:"100%", maxWidth:"min(400px, 100%)", margin:"0 auto", boxShadow:"0 10px 30px rgba(0,0,0,0.5)", position:"relative", boxSizing:"border-box"}}>
         
         {/* Top row: Language + Zoom controls */}
@@ -1155,7 +1155,7 @@ export default function App() {
               <div style={{flex: 1, textAlign: "center", color: theme.text, fontWeight: "bold", fontSize: 18}}>{t("create_profile")}</div>
               <div style={{width: 60}}></div>
             </div>
-            <main style={{flex: 1, overflowY: "auto"}}>
+            <main style={{flex: 1, overflowY: "auto", overflowX: "hidden"}}>
               <Players players={stats} state={appState} set={setShared} nav={nav} theme={theme} isAdmin={user.isAdmin} user={user} setUser={setUserSettings}/>
             </main>
           </div>

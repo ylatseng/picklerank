@@ -1,9 +1,20 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.76";
+export const APP_VERSION = "2.2.77";
 export const APP_UPDATED = "2026-07-05";
 
 export const RELEASES = [
+    {
+    version: "2.2.77",
+    date: "2026-07-05",
+    title: "Fix: Whole-Page Horizontal Drag, System-Generated Notes Not Editable; New: Daily Match Summary",
+    changes: [
+      "🐛 FIX: Holding and dragging the screen left/right was possible on the Roster tab (worst on iPhone/iPad, barely noticeable on Android). Root cause: the shared <main> container used by every tab only set overflowY, leaving overflowX unset — per the CSS spec this makes the browser compute overflow-x as 'auto' too, so any content even slightly wider than the screen makes the whole page horizontally draggable. iOS's rubber-band scroll makes this obvious; Android's overscroll-glow effect mostly hides it, which is why it looked platform-specific even though the underlying bug wasn't. Fixed by explicitly locking overflowX on the shared main container, the first-time-setup screen, and the welcome-screen overlay — this protects every tab, not just Roster.",
+      "✨ NEW: Daily Match Summary. Tap any day on the History calendar to see a summary card above that day's matches: total rounds and games played, a per-player win/loss record for the day, and a breakdown by match mode (e.g. 'Round Robin ×3'). Builds on the existing day-selection calendar — no new UI to learn.",
+      "🐛 FIX: Editing the notes on a system-generated match (KOTC, Session, Tournament) appeared to silently revert. Root cause: the displayed note text for these matches is always regenerated fresh from an internal template + the match's round/game number, ignoring the plain notes field entirely — but the edit screen was letting you type into that ignored field. Fixed by editing the correct underlying field (the appendable note that actually displays), and added a 'Round / Order' field so the match number embedded in the auto-generated text (e.g. 'Match 2 of 3') can now actually be changed by the match's creator or an Admin.",
+      "✨ IMPROVED: In Edit Match, the date/time field now shows a confirmation button once you change it. Note: the calendar/time popup itself is your browser's own built-in picker, not something we render — we can't add a button inside that popup — but this new confirmation makes it clear your new date was picked up before you tap the overall Save button.",
+    ]
+    },
     {
     version: "2.2.76",
     date: "2026-07-05",

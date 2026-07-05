@@ -126,6 +126,51 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     return new Set(groups.flatMap(g => g.map(m => m.id)));
   }, [finalViewMatches]);
 
+  // Daily summary — only computed when a specific day (not a whole month) is
+  // selected. finalViewMatches is already filtered down to that single day in
+  // that case, so this just aggregates totals + a per-player W-L record.
+  const dailySummary = useMemo(() => {
+    if (!selectedDateStr || finalViewMatches.length === 0) return null;
+    const dayMatches = finalViewMatches;
+
+    const totalGames = dayMatches.reduce((sum, m) => sum + (m.games?.length || 0), 0);
+
+    const record = {}; // playerId -> {wins, losses}
+    dayMatches.forEach(m => {
+      if (m.winnerTeam == null || !m.teams) return;
+      const loseIdx = m.winnerTeam === 0 ? 1 : 0;
+      (m.teams[m.winnerTeam] || []).forEach(pid => {
+        if (!pid) return;
+        record[pid] = record[pid] || { wins: 0, losses: 0 };
+        record[pid].wins++;
+      });
+      (m.teams[loseIdx] || []).forEach(pid => {
+        if (!pid) return;
+        record[pid] = record[pid] || { wins: 0, losses: 0 };
+        record[pid].losses++;
+      });
+    });
+    const playerRows = Object.entries(record)
+      .map(([pid, rec]) => ({ pid, name: getName(pid), ...rec }))
+      .sort((a, b) => (b.wins - b.losses) - (a.wins - a.losses) || b.wins - a.wins);
+
+    const modeCounts = {};
+    dayMatches.forEach(m => {
+      const mode = getMatchMode(m);
+      modeCounts[mode] = (modeCounts[mode] || 0) + 1;
+    });
+    const modeLabel = key => ({
+      custom: t("mode_custom") || "Custom", session: t("mode_session") || "Session",
+      kotc: t("mode_kotc") || "King of Court", se: t("mode_se") || "Single Elim",
+      de: t("mode_de") || "Double Elim", rr: t("mode_rr") || "Round Robin",
+    }[key] || key);
+    const modeSummary = Object.entries(modeCounts)
+      .map(([key, count]) => `${modeLabel(key)} ×${count}`)
+      .join(" · ");
+
+    return { totalMatches: dayMatches.length, totalGames, playerRows, modeSummary };
+  }, [selectedDateStr, finalViewMatches]);
+
   // Calendar Logic
   const daysInMonth = new Date(cYear, cMonth + 1, 0).getDate();
   const firstDayOfWeek = new Date(cYear, cMonth, 1).getDay();
@@ -279,6 +324,32 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
           </div>
         </div>
       </Sec>
+
+      {/* --- DAILY SUMMARY --- */}
+      {dailySummary && (
+        <Sec title={`📊 ${t("daily_summary_lbl") || "Daily Summary"}`} theme={theme}>
+          <div style={{ fontSize: 13*z, color: theme.sub, marginBottom: 12*z }}>
+            {dailySummary.totalMatches} {t("rounds_lbl") || "rounds"} · {dailySummary.totalGames} {t("games_lbl") || "games"}
+            {dailySummary.modeSummary ? ` · ${dailySummary.modeSummary}` : ""}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            {dailySummary.playerRows.map(row => (
+              <div key={row.pid} style={{
+                display: "flex", justifyContent: "space-between", alignItems: "center",
+                padding: `${8*z}px 0`, borderBottom: `1px solid ${theme.border}`
+              }}>
+                <span style={{ fontSize: 14*z, color: theme.text }}>{row.name}</span>
+                <span style={{
+                  fontSize: 13*z, fontWeight: 700,
+                  color: row.wins >= row.losses ? "#50c878" : "#e05050"
+                }}>
+                  {row.wins}-{row.losses}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Sec>
+      )}
 
       {/* --- MATCH RESULTS --- */}
       <Sec title={`${selectedDateStr ? t("results_lbl") + " (" + finalViewMatches.length + ")" : t("results_lbl") + " - " + monthNames[cMonth] + " (" + finalViewMatches.length + ")"}`} theme={theme}>

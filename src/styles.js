@@ -60,7 +60,7 @@ export function makeS(t) {
     appSub:     { fontSize:f(10), letterSpacing:"0.5px", textTransform:"uppercase", fontWeight:600 },
     backBtn:    { background:"none", border:"none", color:t.accent, fontSize:f(28), cursor:"pointer", padding:`0 ${f(6)}px 0 0`, lineHeight:1 },
     iconBtn:    { background:"none", border:"none", fontSize:f(18), cursor:"pointer", padding:`${f(3)}px ${f(4)}px`, flexShrink:0 },
-    main:       { flex:1, overflowY:"auto" },
+    main:       { flex:1, overflowY:"auto", overflowX:"hidden" },
     view:       { padding:`${f(14)}px ${f(12)}px` },
     sec:        { background:t.card, border:`1px solid ${t.border}`, borderRadius:f(16), padding:`${f(14)}px ${f(12)}px`, marginBottom:f(12) },
     secTitle:   { fontSize:f(12), fontWeight:700, color:t.accent, textTransform:"uppercase", letterSpacing:"0.8px", marginBottom:f(10) },

@@ -317,13 +317,22 @@ export function MatchEditModal({match:m,players,onSave,onClose,theme}) {
   const S=makeS(theme);
   const z = theme.zoom || 1.0;
   const getName=id=>players.find(p=>p.id===id)?.name??"Deleted User";
+  const isSystemNote = !!m.sysNoteKey;
   const [date,setDate]=useState(isoToDatetimeLocal(m.date));
   const [venue,setVenue]=useState(m.venue||"");
-  const [notes,setNotes]=useState(m.notes||""); 
+  // For system-generated matches (KOTC / session / tournament), the visible
+  // note text is always regenerated fresh from sysNoteKey + sysNoteVars (see
+  // renderMatchNote) — m.notes just holds a frozen fallback copy and isn't
+  // what's actually displayed. The editable, appendable part is m.userNote.
+  // Previously this field edited m.notes regardless, so any edit here was
+  // silently discarded on display — this was the "reverts to original" bug.
+  const [notes,setNotes]=useState((isSystemNote ? m.userNote : m.notes) || "");
+  const [roundNum, setRoundNum] = useState(m.sysNoteVars?.round ?? "");
   const [winTo,setWinTo]=useState(m.winTo||11);
   const [winBy,setWinBy]=useState(m.winBy||2);
   const [games,setGames]=useState((m.games||[]).map(g=>({a:String(g.a),b:String(g.b)})));
   const [err,setErr]=useState("");
+  const [dateConfirmed, setDateConfirmed] = useState(false);
 
   function updGame(i,side,val){
     const cleanVal = val.replace(/-/g, '');
@@ -344,8 +353,20 @@ export function MatchEditModal({match:m,players,onSave,onClose,theme}) {
     if(t1w===t2w) return setErr(t("err_clear_winner"));
     const winnerTeam=t1w>t2w?0:1;
     const newDate=date?new Date(date).toISOString():m.date;
-    
-    onSave({...m,date:newDate,venue:venue.trim()||null,notes:notes.trim()||null,games:parsedGames,winnerTeam,team1Wins:t1w,team2Wins:t2w,winTo,winBy});
+
+    const updated = {...m,date:newDate,venue:venue.trim()||null,games:parsedGames,winnerTeam,team1Wins:t1w,team2Wins:t2w,winTo,winBy};
+    if (isSystemNote) {
+      // Keep the frozen m.notes fallback untouched; only the appendable
+      // userNote and the round/order number (if this match type has one)
+      // are user-editable.
+      updated.userNote = notes.trim() || null;
+      if (m.sysNoteVars && roundNum !== "") {
+        updated.sysNoteVars = { ...m.sysNoteVars, round: isNaN(Number(roundNum)) ? roundNum : Number(roundNum) };
+      }
+    } else {
+      updated.notes = notes.trim() || null;
+    }
+    onSave(updated);
   }
 
   const t1=m.teamNames?.t1||m.teams?.[0]?.map(getName).join(" & ")||"TBD";
@@ -363,14 +384,56 @@ export function MatchEditModal({match:m,players,onSave,onClose,theme}) {
         </div>
 
         <label style={S.label}>{t("date_time_lbl")}</label>
-        <input style={{...S.input,marginBottom:12*z}} type="datetime-local" value={date} onChange={e=>setDate(e.target.value)}/>
+        <div style={{display:"flex", gap:8*z, marginBottom:12*z, alignItems:"center"}}>
+          <input style={{...S.input, flex:1}} type="datetime-local" value={date}
+            onChange={e=>{setDate(e.target.value); setDateConfirmed(false);}}/>
+          {/* The calendar/time popup above is the browser's own native
+              picker — we can't add a button inside it. This confirms the
+              new value was actually picked up, since closing that native
+              popup without a clear "OK" can otherwise leave people unsure
+              whether their selection registered. */}
+          {date !== isoToDatetimeLocal(m.date) && (
+            <button type="button" onClick={()=>setDateConfirmed(true)}
+              style={{
+                flexShrink:0, padding:`${8*z}px ${12*z}px`, borderRadius:8*z, border:"none",
+                background: dateConfirmed ? "#50c87833" : theme.accent, color: dateConfirmed ? "#50c878" : "#fff",
+                fontWeight:700, fontSize:12*z, cursor:"pointer"
+              }}>
+              {dateConfirmed ? `✓ ${t("confirm")||"OK"}` : (t("confirm")||"OK")}
+            </button>
+          )}
+        </div>
 
         <label style={S.label}>{t("venue_opt")}</label>
         <input style={{...S.input,marginBottom:12*z}} placeholder="e.g. Riverside Courts" value={venue} onChange={e=>setVenue(e.target.value)}/>
 
-        <label style={S.label}>{t("notes_lbl")}</label>
-        <input style={{...S.input,marginBottom:12*z}} placeholder="e.g. Crazy wind, paddle testing..." value={notes} onChange={e=>setNotes(e.target.value)}/>
-
+        {isSystemNote && (
+          <>
+            <label style={S.label}>{t("notes_lbl")} <span style={{fontWeight:400, color:theme.sub, fontSize:11*z}}>(auto-generated, not editable)</span></label>
+            <div style={{...S.input, marginBottom:8*z, opacity:0.65, cursor:"default"}}>
+              {(() => {
+                const vars = m.sysNoteVars || {};
+                let sysText = t(m.sysNoteKey) || "";
+                Object.entries(vars).forEach(([k,v]) => { sysText = sysText.replace("{"+k+"}", v); });
+                return sysText;
+              })()}
+            </div>
+            {m.sysNoteVars?.round !== undefined && (
+              <>
+                <label style={S.label}>{t("round_lbl")||"Round"} / {t("option_lbl")||"Order"}</label>
+                <input style={{...S.input,marginBottom:12*z}} type="text" value={roundNum} onChange={e=>setRoundNum(e.target.value)} />
+              </>
+            )}
+            <label style={S.label}>{t("add_note")||"Additional note"}</label>
+            <input style={{...S.input,marginBottom:12*z}} placeholder="e.g. Crazy wind, paddle testing..." value={notes} onChange={e=>setNotes(e.target.value)}/>
+          </>
+        )}
+        {!isSystemNote && (
+          <>
+            <label style={S.label}>{t("notes_lbl")}</label>
+            <input style={{...S.input,marginBottom:12*z}} placeholder="e.g. Crazy wind, paddle testing..." value={notes} onChange={e=>setNotes(e.target.value)}/>
+          </>
+        )}
         <div style={{display:"flex", gap:12*z, marginBottom:12*z}}>
           <div style={{flex:1}}>
             <label style={S.label}>{t("win_to_lbl")}</label>
