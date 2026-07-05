@@ -15,10 +15,18 @@ const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
     // A new version finished installing in the background. Let App.jsx show
-    // a brief "Updating..." banner so the reload doesn't look like a random
-    // glitch, then activate the new version and reload.
+    // a full-screen "Updating..." overlay so nothing underneath looks
+    // interactive during the swap, then activate the new version and
+    // reload immediately — no artificial delay. A prior version added a
+    // 1.2s setTimeout here to give the banner time to show, but iOS
+    // aggressively suspends/throttles background timers for PWAs; if the
+    // page got backgrounded in that window, the timeout could simply never
+    // fire, leaving the device stuck on the old version until manually
+    // force-quit and reopened. Calling updateSW(true) synchronously closes
+    // that race — the reload itself (network fetch + parse) takes long
+    // enough for the overlay to actually be seen.
     window.dispatchEvent(new CustomEvent('pwa-update-available'));
-    setTimeout(() => updateSW(true), 1200);
+    updateSW(true);
   },
   onOfflineReady() {
     // App shell cached for offline use — nothing to do, just informational.

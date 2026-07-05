@@ -1230,16 +1230,28 @@ export default function App() {
               />
             )}
 
-            {/* ── App update banner — shown briefly before the auto-reload for a new version ── */}
+            {/* ── App update overlay — full-screen and blocking, shown right before the
+                 auto-reload for a new version. A thin top banner previously left the rest
+                 of the page (including the bottom nav) visible and looking tappable during
+                 this window, even though it was about to be torn down for the reload —
+                 which is why buttons appeared "frozen" until a manual force-quit/reopen.
+                 Covering the whole screen removes anything that could look interactive. ── */}
             {appUpdating && (
               <div style={{
-                position:"fixed", top:0, left:0, right:0, zIndex:4000,
-                background:"#3a7bd5", color:"#fff",
-                padding:"8px 16px", textAlign:"center",
-                paddingTop:"calc(8px + env(safe-area-inset-top))",
-                fontSize:12, fontWeight:700
+                position:"fixed", inset:0, zIndex:9000,
+                background: theme.bg, color: theme.text,
+                display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center",
+                gap:16
               }}>
-                🔄 {t("app_updating")||"Updating to the latest version..."}
+                <div style={{
+                  width:40, height:40, borderRadius:"50%",
+                  border:`3px solid ${theme.border}`, borderTopColor:theme.accent,
+                  animation:"pr-spin 0.8s linear infinite"
+                }}/>
+                <div style={{fontSize:14, fontWeight:700}}>
+                  🔄 {t("app_updating")||"Updating to the latest version..."}
+                </div>
+                <style>{`@keyframes pr-spin { to { transform: rotate(360deg); } }`}</style>
               </div>
             )}
 

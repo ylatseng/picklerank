@@ -1,9 +1,47 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.77";
+export const APP_VERSION = "2.2.81";
 export const APP_UPDATED = "2026-07-05";
 
 export const RELEASES = [
+    {
+    version: "2.2.81",
+    date: "2026-07-05",
+    title: "New: Monthly Summary in History; Small Polish",
+    changes: [
+      "✨ NEW: History tab now has a Monthly Summary alongside the existing Daily Summary — same format (rounds/games played, per-player W-L and net rating change for the month), collapsible, and always available regardless of whether a specific day is also selected. Reminder: viewing the whole month's matches (not just one day) already worked — just tap the selected day again to deselect it, or don't select one at all — this just adds a proper summary card for that view, not only a raw match list.",
+      "✨ IMPROVED: Filter & Search (collapsed by default) now shows a small badge with the number of active filters, so a filter you forgot about doesn't silently narrow your results without you noticing.",
+    ]
+    },
+    {
+    version: "2.2.80",
+    date: "2026-07-05",
+    title: "Fix: Today's Players Styling Missed in a Second, Duplicate Panel",
+    changes: [
+      "🐛 FIX: The 'Today's Players' font/color fix in v2.2.78 only updated the panel in QuickLog.jsx — there's a second, separate 'Today's Players' panel in Navigation.jsx (shown at the top of the Matches tab modes: Custom, Session, KOTC, Tournament, Compare) that was missed entirely and still had the old styling. Now matches the standard section-title style in both places.",
+    ]
+    },
+    {
+    version: "2.2.79",
+    date: "2026-07-05",
+    title: "New: Hide Inactive Players from Rankings; Cleaner Changelog; UI Polish",
+    changes: [
+      "✨ NEW: Rankings can now hide inactive players automatically. Players who haven't played in a configurable number of days (default 60, set in Settings → Rankings Settings) are hidden from both Singles and Doubles rankings by default, with a 'Show inactive players (N)' toggle to reveal them (dimmed) without losing track of them entirely. Each player can also get a manual override — Always Show or Always Hide — set on their profile by an Admin, regardless of their activity.",
+      "✨ IMPROVED: Changelog is much shorter by default. The most recent 5 releases still show individually with full detail; everything older is now grouped into one collapsed row per day (e.g. '📅 July 3, 2026 — 4 releases') that expands to reveal the same detail as before. No history was removed — just tucked behind a tap.",
+    ]
+    },
+    {
+    version: "2.2.78",
+    date: "2026-07-05",
+    title: "Fix: Frozen UI During App Updates, iOS Stuck on Old Version; New: Collapsible History Sections",
+    changes: [
+      "🚨 FIX (CRITICAL): iPhone/iPad devices could get stuck on an old version and stop auto-updating entirely. Root cause: the previous version added a 1.2-second delay before applying an update, to give a banner time to show — but iOS aggressively suspends background timers for PWAs, so if the page was backgrounded in that window, the delayed update could simply never fire, leaving the device stuck. Removed the delay — the update now applies immediately, closing that race.",
+      "🐛 FIX: During an app update, the bottom navigation and other buttons appeared frozen/unresponsive until the app was manually force-quit and reopened. The previous thin top banner left the rest of the page visible and looking tappable while it was actually about to be torn down for the reload. Replaced it with a full-screen loading overlay that blocks the whole screen during the brief update window, so nothing underneath can look interactive.",
+      "🐛 FIX: The 'Today's Players' section header used a different font size/color than every other section title in the app. Now matches the standard section-title style.",
+      "✨ NEW: History tab — Filter & Search, Daily Summary, and the entire Results section are now collapsible, matching the same arrow style used elsewhere (e.g. Today's Players, day groupings).",
+      "✨ NEW: Daily Summary now shows each player's net rating change (+/-) for the day alongside their win/loss record.",
+    ]
+    },
     {
     version: "2.2.77",
     date: "2026-07-05",

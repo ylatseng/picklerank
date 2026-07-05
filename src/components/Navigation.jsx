@@ -193,7 +193,7 @@ export function MatchesSubNav({active, nav, theme, players, favoredPlayerIds}) {
               padding:`${7*z}px ${10*z}px`, background:"transparent", border:"none", cursor:"pointer"}}>
             <div style={{display:"flex", alignItems:"center", gap:6*z}}>
               <span style={{fontSize:12*z}}>👥</span>
-              <span style={{fontSize:11*z, fontWeight:700, color:theme.text}}>{t("todays_players")||"Today's Players"}</span>
+              <span style={{fontSize:12*z, fontWeight:700, color:theme.accent, textTransform:"uppercase", letterSpacing:"0.8px"}}>{t("todays_players")||"Today's Players"}</span>
               {todayIds.length > 0 && (
                 <span style={{fontSize:10*z, background:theme.accent+"22", color:theme.accent,
                   border:`1px solid ${theme.accent}44`, borderRadius:10*z,

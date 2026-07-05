@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { t, ratingColor, fmtDelta, patchPlayerRatings, computeMatchOfDay, computePlayerOfMonth, shortName, isLargeZoom } from '../engine.js';
+import { t, ratingColor, fmtDelta, patchPlayerRatings, computeMatchOfDay, computePlayerOfMonth, shortName, isLargeZoom, isPlayerActive } from '../engine.js';
 import { makeS } from '../styles.js';
 import { Sec, Empty, Avatar, LeaderboardRow } from '../components/Shared.jsx';
 import Players from './Players.jsx'; // Bring in the heavy lifting!
@@ -12,6 +12,7 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
   const [view, setView] = useState("rank");
   const [motdExpanded, setMotdExpanded] = useState(false);
   const [potmExpanded, setPotmExpanded] = useState(false);
+  const [showInactive, setShowInactive] = useState(false);
   const S = makeS(theme);
   const z = theme.zoom || 1.0;
 
@@ -225,7 +226,37 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
           <Sec title={format === "singles" ? t("singles_title") : t("doubles_title")} theme={theme}>
             {players.length===0
               ? <Empty text={t("no_players")} onAction={()=>setView("roster")} label={t("add_players_btn")} theme={theme}/>
-              : players.map((p,i)=><LeaderboardRow key={p.id} player={p} rank={i+1} onClick={()=>nav("profile",{profileId:p.id})} theme={theme} format={format}/>)}
+              : (() => {
+                  const inactivityDays = state?.inactivityDays || 60;
+                  const activePlayers = [], inactivePlayers = [];
+                  players.forEach((p, i) => {
+                    (isPlayerActive(p, format, inactivityDays) ? activePlayers : inactivePlayers).push({ p, rank: i+1 });
+                  });
+                  return (
+                    <>
+                      {activePlayers.map(({p, rank}) => (
+                        <LeaderboardRow key={p.id} player={p} rank={rank} onClick={()=>nav("profile",{profileId:p.id})} theme={theme} format={format}/>
+                      ))}
+                      {inactivePlayers.length > 0 && (
+                        <>
+                          <button onClick={() => setShowInactive(v => !v)} style={{
+                            width:"100%", background:"transparent", border:"none",
+                            borderTop:`1px solid ${theme.border}`, color:theme.sub,
+                            fontSize:11*z, padding:`${10*z}px 0`, cursor:"pointer", marginTop:4*z
+                          }}>
+                            {showInactive ? "▲ " : "▼ "}
+                            {showInactive
+                              ? (t("hide_inactive_players")||"Hide inactive players")
+                              : `${t("show_inactive_players")||"Show inactive players"} (${inactivePlayers.length})`}
+                          </button>
+                          {showInactive && inactivePlayers.map(({p, rank}) => (
+                            <LeaderboardRow key={p.id} player={p} rank={rank} onClick={()=>nav("profile",{profileId:p.id})} theme={theme} format={format} dimmed/>
+                          ))}
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
           </Sec>
         </>
       ) : (

@@ -1,13 +1,50 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { t, fmtDate, sortOptionsAlpha, detectRematches, getLang } from '../engine.js';
+import { t, fmtDate, fmtDelta, sortOptionsAlpha, detectRematches, getLang } from '../engine.js';
 import { makeS } from '../styles.js';
-import { Sec, Empty, ConfirmInline, Sel, MatchCard, MatchEditModal } from '../components/Shared.jsx';
+import { Sec, CollapsibleSec, Empty, ConfirmInline, Sel, MatchCard, MatchEditModal } from '../components/Shared.jsx';
 
 // Helper to safely format local dates for comparison
 const toYYYYMMDD = (d) => {
   const pad = n => String(n).padStart(2,'0');
   return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 };
+
+// Shared rendering for both Daily and Monthly summary cards — totals line
+// plus a per-player W-L + net rating change list.
+function SummaryCard({ summary, theme, z }) {
+  return (
+    <>
+      <div style={{ fontSize: 13*z, color: theme.sub, marginBottom: 12*z }}>
+        {summary.totalMatches} {t("rounds_lbl") || "rounds"} · {summary.totalGames} {t("games_lbl") || "games"}
+        {summary.modeSummary ? ` · ${summary.modeSummary}` : ""}
+      </div>
+      <div style={{ display: "flex", flexDirection: "column" }}>
+        {summary.playerRows.map(row => {
+          const delta = fmtDelta(row.ratingDelta || 0);
+          return (
+            <div key={row.pid} style={{
+              display: "flex", justifyContent: "space-between", alignItems: "center",
+              padding: `${8*z}px 0`, borderBottom: `1px solid ${theme.border}`
+            }}>
+              <span style={{ fontSize: 14*z, color: theme.text }}>{row.name}</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 10*z }}>
+                <span style={{
+                  fontSize: 13*z, fontWeight: 700,
+                  color: row.wins >= row.losses ? "#50c878" : "#e05050"
+                }}>
+                  {row.wins}-{row.losses}
+                </span>
+                <span style={{ fontSize: 11*z, fontWeight: 700, color: delta.color, minWidth: 52*z, textAlign: "right" }}>
+                  {delta.text}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
 
 export default function History({matches,players,nav,set,theme,isAdmin,initialPlayerId,state,user,lang,onSaveNote}) {
   const S=makeS(theme);
@@ -126,28 +163,32 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     return new Set(groups.flatMap(g => g.map(m => m.id)));
   }, [finalViewMatches]);
 
-  // Daily summary — only computed when a specific day (not a whole month) is
-  // selected. finalViewMatches is already filtered down to that single day in
-  // that case, so this just aggregates totals + a per-player W-L record.
-  const dailySummary = useMemo(() => {
-    if (!selectedDateStr || finalViewMatches.length === 0) return null;
-    const dayMatches = finalViewMatches;
+  // Shared aggregation used by both Daily and Monthly summaries: totals,
+  // per-player W-L + net rating change, and a match-mode breakdown.
+  function computeSummary(matchList) {
+    if (!matchList || matchList.length === 0) return null;
+    const totalGames = matchList.reduce((sum, m) => sum + (m.games?.length || 0), 0);
 
-    const totalGames = dayMatches.reduce((sum, m) => sum + (m.games?.length || 0), 0);
-
-    const record = {}; // playerId -> {wins, losses}
-    dayMatches.forEach(m => {
+    const record = {}; // playerId -> {wins, losses, ratingDelta}
+    matchList.forEach(m => {
       if (m.winnerTeam == null || !m.teams) return;
       const loseIdx = m.winnerTeam === 0 ? 1 : 0;
       (m.teams[m.winnerTeam] || []).forEach(pid => {
         if (!pid) return;
-        record[pid] = record[pid] || { wins: 0, losses: 0 };
+        record[pid] = record[pid] || { wins: 0, losses: 0, ratingDelta: 0 };
         record[pid].wins++;
       });
       (m.teams[loseIdx] || []).forEach(pid => {
         if (!pid) return;
-        record[pid] = record[pid] || { wins: 0, losses: 0 };
+        record[pid] = record[pid] || { wins: 0, losses: 0, ratingDelta: 0 };
         record[pid].losses++;
+      });
+      // ratingDeltas is computed once per match by the replay engine and
+      // attached to the match object — summing it across matches gives each
+      // player's net rating change over the period.
+      Object.entries(m.ratingDeltas || {}).forEach(([pid, delta]) => {
+        record[pid] = record[pid] || { wins: 0, losses: 0, ratingDelta: 0 };
+        record[pid].ratingDelta += delta;
       });
     });
     const playerRows = Object.entries(record)
@@ -155,7 +196,7 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
       .sort((a, b) => (b.wins - b.losses) - (a.wins - a.losses) || b.wins - a.wins);
 
     const modeCounts = {};
-    dayMatches.forEach(m => {
+    matchList.forEach(m => {
       const mode = getMatchMode(m);
       modeCounts[mode] = (modeCounts[mode] || 0) + 1;
     });
@@ -168,8 +209,27 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
       .map(([key, count]) => `${modeLabel(key)} ×${count}`)
       .join(" · ");
 
-    return { totalMatches: dayMatches.length, totalGames, playerRows, modeSummary };
+    return { totalMatches: matchList.length, totalGames, playerRows, modeSummary };
+  }
+
+  // Daily summary — only when a specific day is selected. finalViewMatches is
+  // already filtered down to that single day in that case.
+  const dailySummary = useMemo(() => {
+    if (!selectedDateStr) return null;
+    return computeSummary(finalViewMatches);
   }, [selectedDateStr, finalViewMatches]);
+
+  // Monthly summary — always reflects the whole month currently being viewed
+  // (cYear/cMonth), independent of whether a specific day is ALSO selected
+  // within it. Sourced from baseFiltered (respects the type/mode/player/
+  // search filters, but not the day-vs-month calendar selection).
+  const monthlySummary = useMemo(() => {
+    const monthMatches = baseFiltered.filter(m => {
+      const d = new Date(m.date);
+      return d.getFullYear() === cYear && d.getMonth() === cMonth;
+    });
+    return computeSummary(monthMatches);
+  }, [baseFiltered, cYear, cMonth]);
 
   // Calendar Logic
   const daysInMonth = new Date(cYear, cMonth + 1, 0).getDate();
@@ -295,7 +355,11 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
       </Sec>
 
       {/* --- FILTERS --- */}
-      <Sec title={t("filter_search_sec")} theme={theme}>
+      <CollapsibleSec title={t("filter_search_sec")} theme={theme} defaultOpen={false}
+        badge={(() => {
+          const activeCount = (search ? 1 : 0) + (playerFilter ? 1 : 0) + (typeFilter !== "all" ? 1 : 0) + (modeFilter !== "all" ? 1 : 0);
+          return activeCount > 0 ? activeCount : null;
+        })()}>
         <input style={{...S.input,marginBottom:10*z}} placeholder={t("search_placeholder")} value={search} onChange={e=>setSearch(e.target.value)}/>
         <div style={{display:"flex", gap:8*z, marginBottom:10*z}}>
           <Sel opts={selectOpts} value={playerFilter} onChange={setPlayerFilter} placeholder={t("all_players")} theme={theme}/>
@@ -323,36 +387,24 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
             ]} />
           </div>
         </div>
-      </Sec>
+      </CollapsibleSec>
+
+      {/* --- MONTHLY SUMMARY --- */}
+      {monthlySummary && (
+        <CollapsibleSec title={`📈 ${t("monthly_summary_lbl") || "Monthly Summary"} — ${monthNames[cMonth]}`} theme={theme} defaultOpen={false}>
+          <SummaryCard summary={monthlySummary} theme={theme} z={z} />
+        </CollapsibleSec>
+      )}
 
       {/* --- DAILY SUMMARY --- */}
       {dailySummary && (
-        <Sec title={`📊 ${t("daily_summary_lbl") || "Daily Summary"}`} theme={theme}>
-          <div style={{ fontSize: 13*z, color: theme.sub, marginBottom: 12*z }}>
-            {dailySummary.totalMatches} {t("rounds_lbl") || "rounds"} · {dailySummary.totalGames} {t("games_lbl") || "games"}
-            {dailySummary.modeSummary ? ` · ${dailySummary.modeSummary}` : ""}
-          </div>
-          <div style={{ display: "flex", flexDirection: "column" }}>
-            {dailySummary.playerRows.map(row => (
-              <div key={row.pid} style={{
-                display: "flex", justifyContent: "space-between", alignItems: "center",
-                padding: `${8*z}px 0`, borderBottom: `1px solid ${theme.border}`
-              }}>
-                <span style={{ fontSize: 14*z, color: theme.text }}>{row.name}</span>
-                <span style={{
-                  fontSize: 13*z, fontWeight: 700,
-                  color: row.wins >= row.losses ? "#50c878" : "#e05050"
-                }}>
-                  {row.wins}-{row.losses}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Sec>
+        <CollapsibleSec title={`📊 ${t("daily_summary_lbl") || "Daily Summary"}`} theme={theme}>
+          <SummaryCard summary={dailySummary} theme={theme} z={z} />
+        </CollapsibleSec>
       )}
 
       {/* --- MATCH RESULTS --- */}
-      <Sec title={`${selectedDateStr ? t("results_lbl") + " (" + finalViewMatches.length + ")" : t("results_lbl") + " - " + monthNames[cMonth] + " (" + finalViewMatches.length + ")"}`} theme={theme}>
+      <CollapsibleSec title={`${selectedDateStr ? t("results_lbl") + " (" + finalViewMatches.length + ")" : t("results_lbl") + " - " + monthNames[cMonth] + " (" + finalViewMatches.length + ")"}`} theme={theme}>
         {finalViewMatches.length === 0 ? <Empty text={t("no_matches")} theme={theme}/> : 
           groupedMatches.map(group => (
             <div key={group.key} style={{marginBottom: 16*z}}>
@@ -404,7 +456,7 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
             </div>
           ))
         }
-      </Sec>
+      </CollapsibleSec>
     </div>
   );
 }

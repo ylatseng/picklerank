@@ -154,6 +154,21 @@ export function ratingConfidence(matchesPlayed = 0, lastMatchDate = null, now = 
   return Math.round(Math.max(0, Math.min(1, sampleComponent * recencyComponent)) * 100);
 }
 
+// Hybrid rankings-visibility rule: a per-player manual override always wins
+// ("show" or "hide"); otherwise a player is considered active if they've
+// played (in the given format, or overall if format is omitted) within the
+// last `inactivityDays` days. A player who has never played at all is never
+// auto-hidden this way — inactivity implies "used to play, then stopped",
+// not "hasn't joined yet".
+export function isPlayerActive(p, format, inactivityDays = 60) {
+  if (p.rankingsOverride === "show") return true;
+  if (p.rankingsOverride === "hide") return false;
+  const lastDate = format === "singles" ? p.lastSinglesDate : format === "doubles" ? p.lastDoublesDate : p.lastMatchDate;
+  if (!lastDate) return true;
+  const daysSince = (Date.now() - new Date(lastDate).getTime()) / 86400000;
+  return daysSince <= inactivityDays;
+}
+
 // WIN_TO_OPTIONS: the standard point targets used in real pickleball play.
 // 11 = standard rec/league game, 15 & 21 = common single-game/tournament formats.
 export const WIN_TO_OPTIONS = [11, 15, 21];
@@ -370,6 +385,8 @@ export function computeStats(players = [], matches = []) {
       doublesPlayed: doubles.played || 0, doublesWins: doubles.wins || 0, doublesLosses: doubles.losses || 0,
       ptWinPct, singlesPtWinPct, doublesPtWinPct,
       singlesConfidence, doublesConfidence, overallConfidence,
+      lastMatchDate: my.length ? my[my.length-1]?.date : null,
+      lastSinglesDate, lastDoublesDate,
       streak: streak || 0, streakType: streakType || null, longestWinStreak: longestWinStreak || 0, 
       bestWinDelta: bestWinDelta || 0, bestWinMatch: bestWinMatch || null,
       bestPartner, bestPartnerWinPct, bestPartnerRecord, worstPartner, worstPartnerWinPct, worstPartnerRecord,
@@ -450,7 +467,8 @@ export function blankState() {
     logoText: "LS",
     logoData: null,
     adminPass: "1234",
-    leaderboardFormat: "doubles"
+    leaderboardFormat: "doubles",
+    inactivityDays: 60
   };
 }
 
@@ -466,7 +484,7 @@ export function blankState() {
 // doc — but is still only ever written as a targeted field patch, never as a
 // full-document overwrite.
 const COLLECTION_FIELDS = ["players", "matches", "trash", "events"];
-const SETTINGS_FIELDS = ["savedGroups", "presence", "logoText", "logoData", "adminPass", "leaderboardFormat", "compareIds"];
+const SETTINGS_FIELDS = ["savedGroups", "presence", "logoText", "logoData", "adminPass", "leaderboardFormat", "compareIds", "inactivityDays"];
 
 function subRef(name) {
   return collection(db, "picklerank", DB_DOC_ID, name);

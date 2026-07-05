@@ -442,7 +442,7 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
                 padding:`${7*z}px ${10*z}px`, background:"transparent", border:"none", cursor:"pointer"}}>
               <div style={{display:"flex", alignItems:"center", gap:6*z}}>
                 <span style={{fontSize:12*z}}>👥</span>
-                <span style={{fontSize:11*z, fontWeight:700, color:theme.sub, textTransform:"uppercase", letterSpacing:"0.5px"}}>
+                <span style={{fontSize:12*z, fontWeight:700, color:theme.accent, textTransform:"uppercase", letterSpacing:"0.8px"}}>
                   {t("todays_players")||"Today's Players"}
                 </span>
                 {todayIds.length > 0 && (

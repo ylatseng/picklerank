@@ -28,6 +28,7 @@ export default function Players({players,state,set,nav,theme,isAdmin,user,setUse
   const [editAvatar, setEditAvatar] = useState(null);
   const [editNotes, setEditNotes] = useState(""); 
   const [editPIN, setEditPIN] = useState(""); 
+  const [editRankingsOverride, setEditRankingsOverride] = useState("");
   
   const [avatarData, setAvatarData] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -123,6 +124,7 @@ export default function Players({players,state,set,nav,theme,isAdmin,user,setUse
     setEditAvatar(p.avatar || null);
     setEditNotes(p.notes || "");
     setEditPIN(p.pin || "");
+    setEditRankingsOverride(p.rankingsOverride || "");
   }
 
   function saveEdit(id){
@@ -135,7 +137,8 @@ export default function Players({players,state,set,nav,theme,isAdmin,user,setUse
         return { ...base,
           ratingSingles: parseFloat(editSR) || p.ratingSingles || 3,
           ratingDoubles: parseFloat(editDR) || p.ratingDoubles || 3,
-          pin: editPIN
+          pin: editPIN,
+          rankingsOverride: editRankingsOverride || null
         };
       }
       return base;
@@ -283,7 +286,13 @@ export default function Players({players,state,set,nav,theme,isAdmin,user,setUse
                         {isAdmin && (
                           <>
                             <label style={S.label}>{t("security_pin_lbl")}</label>
-                            <input style={S.input} type="text" maxLength="4" placeholder={t("pin_placeholder")} value={editPIN} onChange={e=>setEditPIN(e.target.value.replace(/\D/g,''))}/>
+                            <input style={{...S.input, marginBottom:10*z}} type="text" maxLength="4" placeholder={t("pin_placeholder")} value={editPIN} onChange={e=>setEditPIN(e.target.value.replace(/\D/g,''))}/>
+                            <label style={S.label}>{t("rankings_visibility_lbl")||"Rankings Visibility"}</label>
+                            <Sel theme={theme} value={editRankingsOverride} onChange={setEditRankingsOverride} opts={[
+                              {value:"",     label:t("rankings_visibility_auto")||"Auto (based on activity)"},
+                              {value:"show", label:t("rankings_visibility_show")||"Always show"},
+                              {value:"hide", label:t("rankings_visibility_hide")||"Always hide"},
+                            ]} />
                           </>
                         )}
                       </div>

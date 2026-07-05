@@ -404,6 +404,18 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
         </CSec>
       )}
 
+      {user.isAdmin && (
+        <CSec title={`🏆 ${t("rankings_settings_sec")||"Rankings Settings"}`} theme={theme}>
+          <label style={S.label}>{t("inactivity_days_lbl")||"Hide players inactive for (days)"}</label>
+          <div style={{fontSize:11*z, color:theme.sub, marginBottom:8*z}}>
+            {t("inactivity_days_desc")||"Players who haven't played in this many days are hidden from Rankings by default. Set a per-player override on their profile to always show or always hide them regardless of this setting."}
+          </div>
+          <input style={{...S.input, maxWidth:120*z}} type="number" min="1" max="365"
+            value={state.inactivityDays ?? 60}
+            onChange={e => setShared({inactivityDays: Math.max(1, parseInt(e.target.value)||60)})}/>
+        </CSec>
+      )}
+
       {/* Passcode change for isAdminPlayer users — shown inside their profile section above,
           but we also need to let them change the global passcode if they're isAdminPlayer */}
       {user.isAdmin && user.myPlayerId && (

@@ -474,7 +474,7 @@ export function MatchEditModal({match:m,players,onSave,onClose,theme}) {
 }
 
 // ─── Dashboard Helper Components ──────────────────────────────────────────────
-export function LeaderboardRow({player:p,rank,onClick,theme,format}) {
+export function LeaderboardRow({player:p,rank,onClick,theme,format,dimmed}) {
   const S=makeS(theme);
   const z = theme.zoom || 1.0;
   const medal=rank===1?"🥇":rank===2?"🥈":rank===3?"🥉":null;
@@ -492,7 +492,7 @@ export function LeaderboardRow({player:p,rank,onClick,theme,format}) {
   const streakIcon = (p.streak||0) >= 3 ? (p.streakType === "W" ? "🔥" : "🧊") : null;
 
   return (
-    <div style={S.lbRow} onClick={onClick}>
+    <div style={{...S.lbRow, opacity: dimmed ? 0.5 : 1}} onClick={onClick}>
       <div style={S.lbRank}>{medal||<span style={{fontSize:13*z,color:theme.sub}}>#{rank}</span>}</div>
       <Avatar name={p.name} url={p.avatar} size={36}/>
       <div style={{...S.lbInfo, minWidth:0}}>
@@ -643,6 +643,38 @@ export function ConfirmInline({msg,note,onConfirm,onCancel,danger=false,theme}) 
 }
 
 export function Sec({title,children,theme}) { const S=makeS(theme); return <div style={S.sec}>{title?<div style={S.secTitle}>{title}</div>:null}{children}</div>; }
+
+// A Sec with a collapsible body — same visual style (title color/size match
+// S.secTitle), with a click-to-toggle arrow. Arrow size (10*z) matches the
+// one used elsewhere in the app (Today's Players, History day groups) for
+// consistency across all collapsible sections.
+export function CollapsibleSec({title, theme, defaultOpen=true, badge, children}) {
+  const S = makeS(theme);
+  const z = theme.zoom || 1.0;
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div style={S.sec}>
+      <button onClick={() => setOpen(o => !o)} style={{
+        width:"100%", display:"flex", alignItems:"center", justifyContent:"space-between",
+        background:"transparent", border:"none", cursor:"pointer", padding:0,
+        marginBottom: open ? S.secTitle.marginBottom : 0
+      }}>
+        <div style={{display:"flex", alignItems:"center", gap:6*z}}>
+          <span style={{...S.secTitle, marginBottom:0}}>{title}</span>
+          {badge != null && (
+            <span style={{fontSize:10*z, background:theme.accent+"22", color:theme.accent,
+              border:`1px solid ${theme.accent}44`, borderRadius:10*z,
+              padding:`${1*z}px ${6*z}px`, fontWeight:700}}>
+              {badge}
+            </span>
+          )}
+        </div>
+        <span style={{fontSize:10*z, color:theme.sub}}>{open ? "▲" : "▼"}</span>
+      </button>
+      {open && children}
+    </div>
+  );
+}
 export function Empty({text,onAction,label,theme}) { const S=makeS(theme); const z = theme.zoom || 1.0; return <div style={{color:theme.sub,fontSize:13*z,textAlign:"center",padding:"20px 0",display:"flex",flexDirection:"column",alignItems:"center",gap:10*z}}><div>{text}</div>{onAction&&<button style={S.btnSecondary} onClick={onAction}>{label}</button>}</div>; }
 export function Err({msg, theme}){ const z = theme.zoom || 1.0; return <div style={{color:"#e05050",fontSize:13*z,padding:"8px 12px",background:"rgba(224,80,80,0.1)",border:"1px solid rgba(224,80,80,0.3)",borderRadius:10*z,marginTop:8*z}}>{msg}</div>; }
 
