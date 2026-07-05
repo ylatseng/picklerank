@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { t, genId, validatePickleballScore, isoToDatetimeLocal, sortOptionsAlpha, replayAllMatches, WIN_TO_OPTIONS, suggestBalancedTeams, computeSessionSummary, getRecentForm, shortName, isLargeZoom, getSessionNum, calcExpected, DEFAULT_RATING } from '../engine.js';
 import { makeS } from '../styles.js';
-import { Sec, Empty, Err, Sel, PlayerPicker, MatchEloBreakdown, ConfirmInline, MatchEditModal, MatchCard } from '../components/Shared.jsx';
+import { Sec, CollapsibleSec, Empty, Err, Sel, PlayerPicker, MatchEloBreakdown, ConfirmInline, MatchEditModal, MatchCard } from '../components/Shared.jsx';
 import { usePersistentFormState } from '../hooks.js';
 import { MatchesSubNav } from '../components/Navigation.jsx';
 
@@ -19,25 +19,6 @@ function FormDots({ pid, matches, z = 1 }) {
           background: r==="W" ? "rgba(80,200,120,0.15)" : "rgba(224,80,80,0.15)"
         }}>{r}</span>
       ))}
-    </div>
-  );
-}
-
-// ── Collapsible Section for Custom Match ─────────────────────────────────────
-function CollapsibleSec({ title, theme, defaultOpen = true, children }) {
-  const [open, setOpen] = React.useState(defaultOpen);
-  const z = theme.zoom || 1.0;
-  return (
-    <div style={{background:theme.card, border:`1px solid ${theme.border}`, borderRadius:12*z, marginBottom:12*z, overflow:"hidden"}}>
-      <button onClick={()=>setOpen(o=>!o)} style={{
-        width:"100%", background:"transparent", border:"none", cursor:"pointer",
-        display:"flex", justifyContent:"space-between", alignItems:"center",
-        padding:`${10*z}px ${14*z}px`, textAlign:"left"
-      }}>
-        <span style={{fontSize:12*z, fontWeight:700, color:theme.accent, textTransform:"uppercase", letterSpacing:"0.8px"}}>{title}</span>
-        <span style={{fontSize:12*z, color:theme.sub, transform:open?"rotate(180deg)":"none", transition:"transform 0.2s"}}>▾</span>
-      </button>
-      {open && <div style={{padding:`0 ${14*z}px ${14*z}px`, borderTop:`1px solid ${theme.border}`, paddingTop:12*z}}>{children}</div>}
     </div>
   );
 }
@@ -1811,7 +1792,7 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
               </div>
             )}
           </div>
-          <span style={{fontSize:14*z, color:theme.sub, transform: isCollapsed ? "none" : "rotate(180deg)", transition:"transform 0.2s"}}>▾</span>
+          <span style={{fontSize:10*z, color:theme.sub, transform: isCollapsed ? "none" : "rotate(180deg)", transition:"transform 0.2s"}}>▾</span>
         </button>
         {!isCollapsed && (
           <div style={{padding:`0 ${10*z}px ${10*z}px`}}>

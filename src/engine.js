@@ -156,13 +156,19 @@ export function ratingConfidence(matchesPlayed = 0, lastMatchDate = null, now = 
 
 // Hybrid rankings-visibility rule: a per-player manual override always wins
 // ("show" or "hide"); otherwise a player is considered active if they've
-// played (in the given format, or overall if format is omitted) within the
-// last `inactivityDays` days. A player who has never played at all is never
-// auto-hidden this way — inactivity implies "used to play, then stopped",
-// not "hasn't joined yet".
-export function isPlayerActive(p, format, inactivityDays = 60) {
+// played at least `minGames` games (in the given format, or overall if
+// format is omitted) AND played within the last `inactivityDays` days.
+// A player who has never played at all is never auto-hidden by the
+// inactivity-date rule alone — inactivity implies "used to play, then
+// stopped", not "hasn't joined yet" — but IS subject to the games-played
+// minimum, same as anyone else.
+export function isPlayerActive(p, format, inactivityDays = 60, minGames = 0) {
   if (p.rankingsOverride === "show") return true;
   if (p.rankingsOverride === "hide") return false;
+
+  const gamesPlayed = format === "singles" ? (p.singlesPlayed || 0) : format === "doubles" ? (p.doublesPlayed || 0) : (p.gamesPlayed || 0);
+  if (minGames > 0 && gamesPlayed < minGames) return false;
+
   const lastDate = format === "singles" ? p.lastSinglesDate : format === "doubles" ? p.lastDoublesDate : p.lastMatchDate;
   if (!lastDate) return true;
   const daysSince = (Date.now() - new Date(lastDate).getTime()) / 86400000;
@@ -468,7 +474,8 @@ export function blankState() {
     logoData: null,
     adminPass: "1234",
     leaderboardFormat: "doubles",
-    inactivityDays: 60
+    inactivityDays: 60,
+    minGamesToShow: 0
   };
 }
 
@@ -484,7 +491,7 @@ export function blankState() {
 // doc — but is still only ever written as a targeted field patch, never as a
 // full-document overwrite.
 const COLLECTION_FIELDS = ["players", "matches", "trash", "events"];
-const SETTINGS_FIELDS = ["savedGroups", "presence", "logoText", "logoData", "adminPass", "leaderboardFormat", "compareIds", "inactivityDays"];
+const SETTINGS_FIELDS = ["savedGroups", "presence", "logoText", "logoData", "adminPass", "leaderboardFormat", "compareIds", "inactivityDays", "minGamesToShow"];
 
 function subRef(name) {
   return collection(db, "picklerank", DB_DOC_ID, name);
@@ -678,31 +685,35 @@ export async function syncPendingTrash() {
 
 // Real-time Firestore listener — restores live sync between devices.
 // Subscribes to the main settings doc PLUS each of the four subcollections
-// (players/matches/trash/events) independently, and re-emits the merged
-// state on every change from any of them. Returns an unsubscribe function
-// that tears down all five listeners.
+// (players/matches/trash/events) independently. Each one calls onChange with
+// ONLY the field(s) it owns (never a merged snapshot of everything), so an
+// update to one never risks stomping another. Returns an unsubscribe
+// function that tears down all five listeners.
 export function subscribeToState(onChange) {
-  const merged = blankState();
-
-  const emit = () => onChange({ ...merged });
-
+  // Each listener reports ONLY the field(s) it actually owns — never the
+  // whole merged state. Previously this maintained one shared `merged`
+  // object and re-broadcast the ENTIRE thing on every single listener
+  // firing, including settings fields like inactivityDays. Since the 5
+  // listeners (main doc + 4 subcollections) have no guaranteed ordering,
+  // an unrelated collection update (e.g. adding a match) could fire before
+  // the settings listener had caught up with a recent change, re-sending
+  // the still-default inactivityDays and silently reverting it — this was
+  // the actual cause of Rankings Settings "resetting" after other actions.
+  // Emitting narrow per-listener patches makes that class of bug
+  // structurally impossible: a matches update can only ever touch
+  // state.matches, never anything else.
   const mainRef = doc(db, "picklerank", DB_DOC_ID);
   const unsubMain = onSnapshot(mainRef, (snap) => {
-    if (snap.exists()) {
-      const data = snap.data();
-      // Whitelist: only pull known settings fields off the main doc. This
-      // guards against stale legacy fields (the old whole-array players/
-      // matches/trash blobs) still sitting on that doc from before the
-      // subcollection migration.
-      SETTINGS_FIELDS.forEach(key => { if (data[key] !== undefined) merged[key] = decodeFromFirestore(data[key]); });
-    }
-    emit();
+    if (!snap.exists()) return;
+    const data = snap.data();
+    const patch = {};
+    SETTINGS_FIELDS.forEach(key => { if (data[key] !== undefined) patch[key] = decodeFromFirestore(data[key]); });
+    if (Object.keys(patch).length > 0) onChange(patch);
   }, (err) => console.warn("subscribeToState[settings]:", err));
 
   const unsubs = COLLECTION_FIELDS.map(name =>
     onSnapshot(subRef(name), (snap) => {
-      merged[name] = snap.docs.map(d => decodeFromFirestore(d.data()));
-      emit();
+      onChange({ [name]: snap.docs.map(d => decodeFromFirestore(d.data())) });
     }, (err) => console.warn(`subscribeToState[${name}]:`, err))
   );
 

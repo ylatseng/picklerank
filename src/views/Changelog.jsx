@@ -46,7 +46,7 @@ function ReleaseCard({ rel, open, onToggle, z, theme, isMajor }) {
         <div style={{display: "flex", alignItems: "center", gap: 8*z, flexShrink: 0}}>
           <span style={{fontSize: 10*z, color: theme.sub}}>{rel.date}</span>
           <span style={{
-            fontSize: 13*z, color: theme.sub,
+            fontSize: 10*z, color: theme.sub,
             transform: open ? "rotate(180deg)" : "none",
             transition: "transform 0.2s"
           }}>▾</span>
@@ -136,7 +136,7 @@ export default function Changelog({ theme }) {
                   </span>
                 </div>
                 <span style={{
-                  fontSize: 13*z, color: theme.sub,
+                  fontSize: 10*z, color: theme.sub,
                   transform: dayOpen ? "rotate(180deg)" : "none",
                   transition: "transform 0.2s"
                 }}>▾</span>

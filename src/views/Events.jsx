@@ -471,7 +471,7 @@ export default function Events({ state, set, theme, isAdmin, user, nav, onStartS
                       {rsvpCounts.going > 0 && <span style={{marginLeft:8*z, color:"#50c878"}}>· {rsvpCounts.going} {t("going")||"going"}</span>}
                     </div>
                   </div>
-                  <span style={{fontSize:12*z, color:theme.sub, transform: isExpanded?"rotate(180deg)":"none", transition:"transform 0.2s", flexShrink:0}}>▾</span>
+                  <span style={{fontSize:10*z, color:theme.sub, transform: isExpanded?"rotate(180deg)":"none", transition:"transform 0.2s", flexShrink:0}}>▾</span>
                 </div>
 
                 {/* ── RSVP pills — always visible if invited or logged in ── */}

@@ -1,9 +1,57 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.81";
+export const APP_VERSION = "2.2.86";
 export const APP_UPDATED = "2026-07-05";
 
 export const RELEASES = [
+    {
+    version: "2.2.86",
+    date: "2026-07-05",
+    title: "Critical Fix: Shared Settings Silently Reverting (Rankings Settings, Admin Passcode, Branding, and More)",
+    changes: [
+      "🚨 FIX (CRITICAL): Found the actual root cause of Rankings Settings 'not sticking' — and it turned out to affect every shared app setting, not just that one. The real-time sync listener kept one shared object internally and re-broadcast the ENTIRE thing every time ANY of its 5 independent Firestore listeners fired (main settings doc, players, matches, trash, events) — including settings fields, even when the update had nothing to do with settings. Since those 5 listeners have no guaranteed order, adding a match could fire before the settings listener had caught up with a recent change, re-sending a stale/default value and silently overwriting the correct one moments later. This affected inactivityDays, minGamesToShow, savedGroups, presence, logoText, logoData, leaderboardFormat, compareIds, and — most concerning — adminPass, which could revert toward its default unpredictably during ordinary use. Fixed by having each listener report only the specific field(s) it actually owns, so an unrelated update can no longer overwrite anything else. Verified with a standalone reproduction of the exact race before and after the fix.",
+    ]
+    },
+    {
+    version: "2.2.85",
+    date: "2026-07-05",
+    title: "Fix: Back Button Returns to Previous Page, Starred Only Count, Arrow Sizes App-Wide",
+    changes: [
+      "🐛 FIX: The ‹ back button on the Matches screen always returned to the Dashboard, regardless of where you actually came from. Added a real navigation history stack — nav(-1) now pops back to whatever screen you were previously on. This is the general mechanism going forward, not a one-off fix for this button.",
+      "🐛 FIX: 'Starred Only' on Rankings showed a count that didn't match the actual filtered list (e.g. showing 7 when only 4 players were starred). Root cause: the badge counted every ID ever saved to your star list, including stale references to players who were later removed or renamed — the visible filtered list correctly excluded those, but the badge counted them anyway. Now the badge counts only stars that match a player who's actually still on the roster, matching what you see.",
+      "🐛 FIX: Collapsible section arrows were inconsistent sizes throughout the app — some as large as 14px next to others at 10px in the same screen (Match Type/Teams/Game Scores on the Custom match form, Match of the Day, Player of the Month, Legends sections, Settings sections, Group Stats sections, Changelog, and an Events detail panel). Root cause: several of these were separate, duplicate collapsible-section implementations that had drifted from the shared component used elsewhere — one in particular (MatchModes.jsx) had its own entirely separate copy of the component with the same name, silently shadowing the shared one. Consolidated onto the single shared implementation where possible, and matched the arrow size (10px) everywhere else that couldn't be consolidated without a bigger refactor.",
+    ]
+    },
+    {
+    version: "2.2.84",
+    date: "2026-07-05",
+    title: "Fix: Rankings Settings Actually Persisting; New: Starred Only Rankings Filter",
+    changes: [
+      "🚨 FIX: The inactivity-days and min-games Rankings settings still weren't saving reliably — they'd revert to 60 / 0 after navigating away or refreshing. Root cause: the fix in v2.2.82 only committed the typed value on the input's blur event, which assumes blur always fires before the screen changes — but on mobile, tapping away to another tab can move focus without a normal blur completing first, silently dropping the edit. Now the value auto-saves 700ms after you stop typing (not just on blur), with an additional safety net that flushes any still-pending edit immediately if you navigate away faster than that.",
+      "✨ NEW: Rankings can now be filtered to 'Starred Only' — a toggle next to Singles/Doubles shows just the players you've starred, using the same star list already used for sorting in Roster and player pickers (starring someone once applies everywhere, not a separate list to maintain). Rank numbers stay consistent with the full list (e.g. a starred player shown as #4 is still #4, not renumbered within the filtered view). This is a personal, per-device viewing preference — it doesn't affect what anyone else sees, and it's independent of the admin-controlled inactivity/min-games hiding rules.",
+    ]
+    },
+    {
+    version: "2.2.83",
+    date: "2026-07-05",
+    title: "New: Hidden Diagnostics Panel + Bug Reporting",
+    changes: [
+      "✨ NEW: A hidden Diagnostics panel — tap the version number in Settings 7 times to open it. Shows app version, online/offline status, offline-sync queue size, local cache status, and service worker/update status at a glance.",
+      "✨ NEW: Anyone can now generate a shareable bug report from that panel — one tap uses the phone's native Share sheet (or copies to clipboard if Share isn't available) to send a plain-text report with recent errors, sync status, and device info straight to whoever they choose (text, email, etc.), no screenshots or technical knowledge required.",
+      "✨ NEW: The app now quietly captures uncaught errors and warnings in the background (kept locally, never sent anywhere on its own) so that when someone does hit a bug, the report actually has useful detail in it instead of just 'it didn't work'.",
+    ]
+    },
+    {
+    version: "2.2.82",
+    date: "2026-07-05",
+    title: "Fix: PWA Update Reliability, Rankings Settings Input Bug; New: Min-Games Filter",
+    changes: [
+      "🐛 FIX: The update overlay wasn't appearing and players still needed to force-quit/reopen to get new versions. Two causes fixed: (1) the update-available check only ran once when the app came to the foreground, which could easily miss a version that hadn't finished deploying yet at that exact moment — now it also polls every 60 seconds while the app stays open. (2) the overlay's dispatch-event-then-reload could both happen within the same tick, before the browser ever painted a frame — meaning the overlay technically 'ran' but was never actually drawn on screen before navigating away. Fixed by waiting two animation frames (a few milliseconds — not long enough for iOS to suspend anything) before reloading, guaranteeing the overlay is actually visible first.",
+      "🐛 FIX: The 'Hide players inactive for (days)' setting couldn't actually be changed — clearing the field to type a new number instantly snapped it back to 60, because every keystroke was immediately parsed and re-saved, and an empty/invalid intermediate value fell back to the default. Changed to a draft-input pattern (matching how rating fields work elsewhere in the app): freely editable while typing, only saved once you tap away.",
+      "✨ NEW: Rankings can now also hide players who haven't played at least a minimum number of games (Settings → Rankings Settings → 'Hide players with fewer than (games played)'), in addition to the existing inactivity-by-days rule. Both rules respect the same per-player Always Show / Always Hide override. Default is 0 (off).",
+      "✨ IMPROVED: History's Daily and Monthly Summary now hide the same players Rankings hides (by inactivity, low games played, or manual override), so the two stay consistent with each other.",
+    ]
+    },
     {
     version: "2.2.81",
     date: "2026-07-05",

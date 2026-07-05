@@ -1,6 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { t, setLang, processImage, blankState, clearLocalCache } from '../engine.js';
 import { Sec, Err, ConfirmInline, Sel, PinManager } from '../components/Shared.jsx';
+import DebugPanel from '../components/DebugPanel.jsx';
 import { doc, setDoc } from "firebase/firestore";
 import { db } from "../engine";
 import TestDashboard from '../components/TestDashboard.jsx';
@@ -131,7 +132,7 @@ function CSec({ title, theme, defaultOpen = true, children }) {
       }}>
         <span style={{fontSize: 12*z, fontWeight: 700, color: theme.accent,
           textTransform: "uppercase", letterSpacing: "0.8px"}}>{title}</span>
-        <span style={{fontSize: 12*z, color: theme.sub, flexShrink: 0,
+        <span style={{fontSize: 10*z, color: theme.sub, flexShrink: 0,
           transform: open ? "rotate(180deg)" : "none", transition: "transform 0.2s"}}>▾</span>
       </button>
       {open && (
@@ -154,6 +155,76 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
   const [pendingClear, setPendingClear] = useState(false);
   
   const [newPass, setNewPass] = useState("");
+  const [inactivityDaysDraft, setInactivityDaysDraft] = useState(String(state.inactivityDays ?? 60));
+  const [minGamesDraft, setMinGamesDraft] = useState(String(state.minGamesToShow ?? 0));
+
+  function commitInactivityDays(raw) {
+    const parsed = Math.max(1, parseInt(raw) || 60);
+    setInactivityDaysDraft(String(parsed));
+    setShared({ inactivityDays: parsed });
+  }
+  function commitMinGames(raw) {
+    const parsed = Math.max(0, parseInt(raw) || 0);
+    setMinGamesDraft(String(parsed));
+    setShared({ minGamesToShow: parsed });
+  }
+
+  // Debounced auto-commit while typing (700ms after the last keystroke),
+  // in ADDITION to committing on blur. This was the actual bug: relying on
+  // onBlur alone assumes the input always fires a real blur event before
+  // the value needs to be saved — but on mobile, tapping a nav tab (or
+  // otherwise navigating away) doesn't reliably trigger a blur before the
+  // component unmounts, so an edit could be typed, "look" committed, and
+  // then silently vanish the moment you left the screen, reverting to
+  // whatever was last actually saved (the reported "goes back to 60 / 0").
+  // Debouncing means the value gets saved as you type and pause, without
+  // depending on blur firing at all.
+  useEffect(() => {
+    if (inactivityDaysDraft === String(state.inactivityDays ?? 60)) return;
+    const timer = setTimeout(() => commitInactivityDays(inactivityDaysDraft), 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inactivityDaysDraft]);
+  useEffect(() => {
+    if (minGamesDraft === String(state.minGamesToShow ?? 0)) return;
+    const timer = setTimeout(() => commitMinGames(minGamesDraft), 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [minGamesDraft]);
+
+  // Safety net: flush any not-yet-debounced edit immediately if this screen
+  // unmounts (e.g. tapping away to another tab faster than the 700ms
+  // debounce), so a fast navigation right after typing still saves.
+  const draftsRef = useRef({ inactivityDaysDraft, minGamesDraft });
+  draftsRef.current = { inactivityDaysDraft, minGamesDraft };
+  useEffect(() => {
+    return () => {
+      const { inactivityDaysDraft: iDraft, minGamesDraft: mDraft } = draftsRef.current;
+      if (iDraft !== String(state.inactivityDays ?? 60)) commitInactivityDays(iDraft);
+      if (mDraft !== String(state.minGamesToShow ?? 0)) commitMinGames(mDraft);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Hidden diagnostics panel — tap the version number 7 times within 3
+  // seconds to open it (classic "unlock developer options" pattern).
+  const [showDebugPanel, setShowDebugPanel] = useState(false);
+  const versionTapRef = useRef({ count: 0, timer: null });
+  function handleVersionTap() {
+    const ref = versionTapRef.current;
+    ref.count++;
+    if (ref.timer) clearTimeout(ref.timer);
+    ref.timer = setTimeout(() => { ref.count = 0; }, 3000);
+    if (ref.count >= 7) {
+      ref.count = 0;
+      clearTimeout(ref.timer);
+      setShowDebugPanel(true);
+    }
+  }
+  // Keep the draft in sync if the value changes elsewhere (e.g. another
+  // admin device saves a different value while this screen is open).
+  React.useEffect(() => { setInactivityDaysDraft(String(state.inactivityDays ?? 60)); }, [state.inactivityDays]);
+  React.useEffect(() => { setMinGamesDraft(String(state.minGamesToShow ?? 0)); }, [state.minGamesToShow]);
   const [adminErr, setAdminErr] = useState("");
 
   // Resolving the correct active settings to display in the dropdowns
@@ -410,9 +481,19 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
           <div style={{fontSize:11*z, color:theme.sub, marginBottom:8*z}}>
             {t("inactivity_days_desc")||"Players who haven't played in this many days are hidden from Rankings by default. Set a per-player override on their profile to always show or always hide them regardless of this setting."}
           </div>
-          <input style={{...S.input, maxWidth:120*z}} type="number" min="1" max="365"
-            value={state.inactivityDays ?? 60}
-            onChange={e => setShared({inactivityDays: Math.max(1, parseInt(e.target.value)||60)})}/>
+          <input style={{...S.input, maxWidth:120*z, marginBottom:16*z}} type="number" min="1" max="365"
+            value={inactivityDaysDraft}
+            onChange={e => setInactivityDaysDraft(e.target.value)}
+            onBlur={() => commitInactivityDays(inactivityDaysDraft)}/>
+
+          <label style={S.label}>{t("min_games_lbl")||"Hide players with fewer than (games played)"}</label>
+          <div style={{fontSize:11*z, color:theme.sub, marginBottom:8*z}}>
+            {t("min_games_desc")||"Players who haven't played at least this many games (in that format) are hidden from Rankings by default. Set to 0 to disable. Same per-player override above applies here too."}
+          </div>
+          <input style={{...S.input, maxWidth:120*z}} type="number" min="0" max="500"
+            value={minGamesDraft}
+            onChange={e => setMinGamesDraft(e.target.value)}
+            onBlur={() => commitMinGames(minGamesDraft)}/>
         </CSec>
       )}
 
@@ -648,7 +729,7 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
           {t("about_desc")}
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12*z }}>
-          <div style={{ fontSize: 11*z, color: theme.sub, fontWeight: "bold" }}>
+          <div style={{ fontSize: 11*z, color: theme.sub, fontWeight: "bold" }} onClick={handleVersionTap} title="">
             {t("version_lbl")}{" "}
             <span style={{ color: theme.accent }}>{APP_VERSION}</span>
             {" "}({APP_UPDATED})
@@ -676,6 +757,10 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
         {user.isAdmin && <TestDashboard theme={theme} />}
         
       </CSec>
+
+      {showDebugPanel && (
+        <DebugPanel theme={theme} user={user} onClose={() => setShowDebugPanel(false)} />
+      )}
     </div>
   );
 }

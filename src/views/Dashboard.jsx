@@ -13,6 +13,11 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
   const [motdExpanded, setMotdExpanded] = useState(false);
   const [potmExpanded, setPotmExpanded] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
+  // "Starred Only" Rankings filter — reuses the same per-device star list
+  // already used for sorting in Roster/player pickers (user.starredPlayers),
+  // so starring someone once applies everywhere, not a separate list to
+  // maintain just for this filter.
+  const starredOnly = !!user?.rankingsStarredOnly;
   const S = makeS(theme);
   const z = theme.zoom || 1.0;
 
@@ -102,7 +107,7 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
                 {t("motd_sec")}{isUpset ? " 🎉" : motd.tightness > 0.9 ? " 😤" : ""}
               </span>
             </div>
-            <span style={{fontSize:12*z, color:theme.sub, transform: motdExpanded ? "rotate(180deg)" : "none", transition:"transform 0.2s", flexShrink:0}}>▾</span>
+            <span style={{fontSize:10*z, color:theme.sub, transform: motdExpanded ? "rotate(180deg)" : "none", transition:"transform 0.2s", flexShrink:0}}>▾</span>
           </div>
           {/* Expanded detail */}
           {motdExpanded && (
@@ -155,7 +160,7 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
                 {potmTitle}
               </span>
             </div>
-            <span style={{fontSize:12*z, color:theme.sub, transform: potmExpanded ? "rotate(180deg)" : "none", transition:"transform 0.2s", flexShrink:0}}>▾</span>
+            <span style={{fontSize:10*z, color:theme.sub, transform: potmExpanded ? "rotate(180deg)" : "none", transition:"transform 0.2s", flexShrink:0}}>▾</span>
           </div>
 
           {/* Expanded podium detail */}
@@ -222,15 +227,44 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
             <button style={{...S.btnSecondary, flex:1, marginTop:0, ...(format==="doubles"?S.toggleOn:{})}} onClick={() => set({leaderboardFormat:"doubles"})}>{t("overview_doubles")}</button>
             <button style={{...S.btnSecondary, flex:1, marginTop:0, ...(format==="singles"?S.toggleOn:{})}} onClick={() => set({leaderboardFormat:"singles"})}>{t("overview_singles")}</button>
           </div>
-          
+
+          {(state?.favoredPlayerIds || []).length > 0 && (() => {
+            // Count only stars that match a CURRENTLY existing player — the
+            // stored star list can accumulate stale IDs for players who were
+            // later removed/renamed, and showing that raw count (rather than
+            // what's actually visible in the filtered list below) is exactly
+            // what caused the badge number to not match the real list.
+            const matchedFavoredCount = players.filter(p => state.favoredPlayerIds.includes(p.id)).length;
+            if (matchedFavoredCount === 0) return null;
+            return (
+              <div style={{display:"flex", marginBottom:12*z}}>
+                <button
+                  style={{...S.btnSecondary, flex:1, marginTop:0, ...(starredOnly?S.toggleOn:{})}}
+                  onClick={() => setUser(prev => ({...prev, rankingsStarredOnly: !prev.rankingsStarredOnly}))}>
+                  ⭐ {t("starred_only_lbl")||"Starred Only"} {starredOnly ? `(${matchedFavoredCount})` : ""}
+                </button>
+              </div>
+            );
+          })()}
+
           <Sec title={format === "singles" ? t("singles_title") : t("doubles_title")} theme={theme}>
             {players.length===0
               ? <Empty text={t("no_players")} onAction={()=>setView("roster")} label={t("add_players_btn")} theme={theme}/>
               : (() => {
                   const inactivityDays = state?.inactivityDays || 60;
+                  const minGames = state?.minGamesToShow || 0;
+                  const favoredIds = state?.favoredPlayerIds || [];
+                  const visiblePlayers = starredOnly ? players.filter(p => favoredIds.includes(p.id)) : players;
+                  if (starredOnly && visiblePlayers.length === 0) {
+                    return <Empty text={t("no_starred_players")||"You haven't starred any players yet — star some in Roster to use this filter."} theme={theme}/>;
+                  }
                   const activePlayers = [], inactivePlayers = [];
-                  players.forEach((p, i) => {
-                    (isPlayerActive(p, format, inactivityDays) ? activePlayers : inactivePlayers).push({ p, rank: i+1 });
+                  visiblePlayers.forEach((p) => {
+                    // Keep the original overall rank number (position in the full
+                    // unfiltered list), not a re-numbered 1..N of just the starred
+                    // subset — so "#4" still means the same thing everywhere.
+                    const rank = players.findIndex(pp => pp.id === p.id) + 1;
+                    (isPlayerActive(p, format, inactivityDays, minGames) ? activePlayers : inactivePlayers).push({ p, rank });
                   });
                   return (
                     <>
@@ -244,7 +278,7 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
                             borderTop:`1px solid ${theme.border}`, color:theme.sub,
                             fontSize:11*z, padding:`${10*z}px 0`, cursor:"pointer", marginTop:4*z
                           }}>
-                            {showInactive ? "▲ " : "▼ "}
+                            <span style={{fontSize:10*z}}>{showInactive ? "▲" : "▼"}</span>{" "}
                             {showInactive
                               ? (t("hide_inactive_players")||"Hide inactive players")
                               : `${t("show_inactive_players")||"Show inactive players"} (${inactivePlayers.length})`}

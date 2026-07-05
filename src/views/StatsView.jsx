@@ -24,7 +24,7 @@ function CollapseSec({ title, theme, defaultOpen = true, children }) {
         }}>
         <span style={{ fontSize: 13 * z, fontWeight: 700, color: theme.accent }}>{title}</span>
         <span style={{
-          fontSize: 12 * z, color: theme.sub, flexShrink: 0,
+          fontSize: 10 * z, color: theme.sub, flexShrink: 0,
           transform: open ? "rotate(180deg)" : "none", transition: "transform 0.2s"
         }}>▾</span>
       </button>

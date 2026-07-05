@@ -34,7 +34,7 @@ export function Header({activeView,nav,profilePlayer,theme,isAdmin}) {
     <header style={S.header}>
       <div style={S.headerInner}>
         {activeView!=="dashboard"
-          ? <button style={S.backBtn} onClick={()=>nav("dashboard")}>‹</button>
+          ? <button style={S.backBtn} onClick={()=>nav(-1)}>‹</button>
           : theme.logoData ? (
               <img src={theme.logoData} style={{width: 36*z, height: 36*z, borderRadius: 8*z, objectFit:"cover"}} alt="App Logo" />
             ) : (

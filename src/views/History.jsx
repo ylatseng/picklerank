@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { t, fmtDate, fmtDelta, sortOptionsAlpha, detectRematches, getLang } from '../engine.js';
+import { t, fmtDate, fmtDelta, sortOptionsAlpha, detectRematches, getLang, isPlayerActive } from '../engine.js';
 import { makeS } from '../styles.js';
 import { Sec, CollapsibleSec, Empty, ConfirmInline, Sel, MatchCard, MatchEditModal } from '../components/Shared.jsx';
 
@@ -193,6 +193,15 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     });
     const playerRows = Object.entries(record)
       .map(([pid, rec]) => ({ pid, name: getName(pid), ...rec }))
+      // Same visibility rule as Rankings — a player hidden there (by
+      // inactivity, low games-played, or a manual admin override) is hidden
+      // here too, for consistency. Uses the overall (non-format-specific)
+      // check since Daily/Monthly Summary mix singles and doubles together.
+      .filter(row => {
+        const fullPlayer = players.find(p => p.id === row.pid);
+        if (!fullPlayer) return true; // deleted player — still show their historical row
+        return isPlayerActive(fullPlayer, null, state?.inactivityDays || 60, state?.minGamesToShow || 0);
+      })
       .sort((a, b) => (b.wins - b.losses) - (a.wins - a.losses) || b.wins - a.wins);
 
     const modeCounts = {};

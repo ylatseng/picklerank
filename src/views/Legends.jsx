@@ -21,7 +21,7 @@ export default function Legends({ theme }) {
           padding: `${14*z}px ${14*z}px`, textAlign: "left"
         }}>
           <span style={{ fontSize: 13*z, fontWeight: 700, color: theme.accent, textTransform: "uppercase", letterSpacing: "0.5px" }}>{title}</span>
-          <span style={{ fontSize: 14*z, color: theme.sub, transform: open ? "rotate(180deg)" : "none", transition: "transform 0.2s" }}>▾</span>
+          <span style={{ fontSize: 10*z, color: theme.sub, transform: open ? "rotate(180deg)" : "none", transition: "transform 0.2s" }}>▾</span>
         </button>
         {open && <div style={{ padding: `0 ${14*z}px ${14*z}px` }}>{children}</div>}
       </div>

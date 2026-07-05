@@ -481,6 +481,11 @@ export default function App() {
   const [activeView, setActiveView] = useState("dashboard");
   const [profileId, setProfileId] = useState(null);
   const [historyPlayerId, setHistoryPlayerId] = useState(null);
+  // Back-navigation history — lets any "‹ back" button return to whatever
+  // screen the person actually came from, instead of a hardcoded destination
+  // like the dashboard. Pushed onto whenever nav() switches to a genuinely
+  // different view; popped by calling nav(-1).
+  const navHistoryRef = React.useRef([]);
   const [isLoading, setIsLoading] = useState(() => !readCache());
   // ── Undo last match ────────────────────────────────────────────────────────
   // Store the last logged match IDs in a ref (no re-render needed), plus
@@ -1045,6 +1050,34 @@ export default function App() {
     const m = mains[mains.length - 1];
     if (m) m.scrollTop = 0;
     window.scrollTo({ top: 0, behavior: "instant" });
+
+    // nav(-1) means "go back" — pop the history stack instead of navigating
+    // to a specific hardcoded view. Falls back to the dashboard if there's
+    // nowhere to go back to (e.g. the very first screen after loading).
+    if (view === -1) {
+      const prevEntry = navHistoryRef.current.pop();
+      if (prevEntry) {
+        setActiveView(prevEntry.view);
+        setProfileId(prevEntry.profileId ?? null);
+        setHistoryPlayerId(prevEntry.historyPlayerId ?? null);
+      } else {
+        setActiveView("dashboard");
+        setProfileId(null);
+        setHistoryPlayerId(null);
+      }
+      return;
+    }
+
+    // Only push onto history when actually changing views — re-navigating
+    // to the same view (e.g. re-selecting a profile) shouldn't pile up
+    // duplicate back-stack entries.
+    if (view !== activeView) {
+      navHistoryRef.current.push({ view: activeView, profileId, historyPlayerId });
+      // Cap the stack so a long session of clicking around doesn't grow
+      // this unboundedly.
+      if (navHistoryRef.current.length > 30) navHistoryRef.current.shift();
+    }
+
     setActiveView(view);
     // extra may contain profileId or historyPlayerId
     if (extra.profileId !== undefined) setProfileId(extra.profileId);
