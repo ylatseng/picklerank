@@ -1,9 +1,29 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.74";
-export const APP_UPDATED = "2026-07-03";
+export const APP_VERSION = "2.2.76";
+export const APP_UPDATED = "2026-07-05";
 
 export const RELEASES = [
+    {
+    version: "2.2.76",
+    date: "2026-07-05",
+    title: "Fix: Select-a-Player Zoom Glitch, Dual-Device Race, RSVP Nudge Loop, Pinch-Zoom Lock",
+    changes: [
+      "🐛 FIX: On the welcome screen, selecting a player on iPhone required several taps and showed the text repeatedly enlarging first. Root cause: iOS Safari automatically zooms the whole page in whenever a text input or select field has a font-size under 16px, and the 'Compact' display size setting (zoom 0.85) dropped these fields to 14px, triggering that auto-zoom on every tap. Fixed by flooring all input/select/scoreInput font sizes at 16px regardless of the user's chosen zoom level — the Compact setting still shrinks everything else, just not form fields that iOS is sensitive about.",
+      "🚨 FIX (CRITICAL): Dual-device warning could appear on the wrong device. Previously, whichever device's routine 60-second presence ping happened to reach the Firestore server last was treated as 'the active session' — so if the OLD device's scheduled ping landed just after a NEW login, the brand-new device could see itself as the stale session and get warned/kicked, while the actually-old device kept running. Fixed by capturing each device's own login timestamp locally and comparing that (not server-arrival order) to decide which session is actually newer — a device now only ever shows the warning if a genuinely newer login has taken over. The freshly-logged-in device is never interrupted.",
+      "🐛 FIX: The event RSVP nudge banner ('Going?') kept reappearing on every app reopen even after being dismissed or after navigating to Events via its 'RSVP →' button without completing the RSVP there. Dismissal state was only ever kept in memory and reset on every reload. Now persisted to localStorage so it actually sticks.",
+      "✨ NEW: Locked pinch-to-zoom on the whole app (viewport maximum-scale=1.0, user-scalable=no) — accidentally zooming in was pushing bottom navigation buttons off-screen. Note: this also means the app can no longer be zoomed in for accessibility purposes; a tradeoff worth knowing about.",
+    ]
+    },
+    {
+    version: "2.2.75",
+    date: "2026-07-04",
+    title: "Fix: Quick Log Button Stuck Near Notch, Silent PWA Updates",
+    changes: [
+      "🐛 FIX (CRITICAL): The draggable Quick Log button could be dragged (or accidentally flung) all the way to the top of the screen, landing in the corner iOS reserves for the Control Center swipe-down gesture. Once there, iOS intercepts the touch before it reaches the page, so the button appeared permanently stuck and undraggable. Added a proper top boundary (110px safe margin) so the button can never be positioned there again, and added a self-healing clamp on load so anyone already stuck gets automatically snapped back into a reachable position the next time the app loads — no manual reset needed.",
+      "✨ IMPROVED: App updates on iOS were applying silently — the page would just reload with no explanation, which could look like a random glitch. Added a brief blue \"Updating to the latest version...\" banner that shows for ~1.2 seconds before the reload happens, translated into English, Traditional Chinese, and Simplified Chinese.",
+    ]
+    },
     {
     version: "2.2.74",
     date: "2026-07-03",

@@ -880,11 +880,11 @@ export function patchPlayerRatings(players) {
   }));
 }
 
-export async function pingPresence(playerId, sessionId) {
+export async function pingPresence(playerId, sessionId, loginAt) {
   if (!playerId) return;
   try {
     const docRef = doc(db, "picklerank", "main_group");
-    await updateDoc(docRef, { [`presence.${playerId}`]: { ts: Date.now(), sid: sessionId || "" } });
+    await updateDoc(docRef, { [`presence.${playerId}`]: { ts: Date.now(), sid: sessionId || "", loginAt: loginAt || 0 } });
   } catch (e) {
     // Fails silently if offline
   }
@@ -896,7 +896,7 @@ export async function clearPresence(playerId) {
   if (!playerId) return;
   try {
     const docRef = doc(db, "picklerank", "main_group");
-    await updateDoc(docRef, { [`presence.${playerId}`]: { ts: 0, sid: "" } });
+    await updateDoc(docRef, { [`presence.${playerId}`]: { ts: 0, sid: "", loginAt: 0 } });
   } catch (e) {
     // Fails silently if offline
   }

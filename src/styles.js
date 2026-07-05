@@ -41,6 +41,13 @@ export const APP_FONTS = [
 export function makeS(t) {
   const z = t.zoom || 1.0;
   const f = s => Math.round(s * z);
+  // Form fields (input/select) must never render below 16px on iOS — Safari
+  // auto-zooms the whole viewport in when a text field with font-size < 16px
+  // gains focus. On the "Compact" display size (zoom 0.85), f(16) drops to
+  // 14px, triggering that auto-zoom every time someone taps a field. This
+  // floors just the form-field font-size at 16px regardless of the user's
+  // zoom preference, without affecting anything else's sizing.
+  const fInput = s => Math.max(16, f(s));
   return {
     // ── iOS PWA safe-area handling ─────────────────────────────────────────
     app:        { color:t.text, height:"100dvh", maxWidth:480, margin:"0 auto", display:"flex", flexDirection:"column",
@@ -70,14 +77,14 @@ export function makeS(t) {
     badge:      { borderRadius:f(6), padding:`${f(3)}px ${f(7)}px`, fontSize:f(12), fontWeight:800, color:"#0d0d0f", display:"inline-block", letterSpacing:"-0.3px", flexShrink:0 },
     statPill:   { background:t.bg, border:`1px solid ${t.border}`, borderRadius:f(12), padding:`${f(10)}px ${f(12)}px`, display:"flex", flexDirection:"column", alignItems:"center", gap:f(2), flex:"1 1 30%" },
     
-    input:      { background:t.bg, border:`1px solid ${t.border}`, borderRadius:f(10), color:t.text, fontSize:f(16), padding:`${f(12)}px ${f(14)}px`, width:"100%", boxSizing:"border-box", outline:"none", lineHeight:1.5 },
-    select:     { background:t.bg, border:`1px solid ${t.border}`, borderRadius:f(10), color:t.text, fontSize:f(16), padding:`${f(12)}px ${f(14)}px`, width:"100%", boxSizing:"border-box", outline:"none", appearance:"none", lineHeight:1.5 },
+    input:      { background:t.bg, border:`1px solid ${t.border}`, borderRadius:f(10), color:t.text, fontSize:fInput(16), padding:`${f(12)}px ${f(14)}px`, width:"100%", boxSizing:"border-box", outline:"none", lineHeight:1.5 },
+    select:     { background:t.bg, border:`1px solid ${t.border}`, borderRadius:f(10), color:t.text, fontSize:fInput(16), padding:`${f(12)}px ${f(14)}px`, width:"100%", boxSizing:"border-box", outline:"none", appearance:"none", lineHeight:1.5 },
     label:      { display:"block", fontSize:f(11), color:t.sub, marginBottom:f(8), lineHeight:1.4 },
     toggle:     { display:"flex", gap:f(6), flexWrap:"wrap" },
     toggleBtn:  { background:t.bg, border:`1px solid ${t.border}`, color:t.sub, borderRadius:f(10), padding:`${f(10)}px ${f(16)}px`, cursor:"pointer", fontSize:f(13), fontWeight:600, lineHeight:1.5 },
     toggleOn:   { background:t.invert ? t.accent+"22" : t.card, border:`1px solid ${t.accent}`, color:t.accent },
     gameRow:    { display:"flex", alignItems:"center", gap:f(4), marginBottom:f(8), flexWrap:"nowrap" },
-    scoreInput: { background:t.bg, border:`1px solid ${t.border}`, borderRadius:f(10), color:t.text, fontSize:f(16), padding:`${f(8)}px ${f(4)}px`, width:f(64), flex:"0 0 auto", textAlign:"center", outline:"none", lineHeight:1.5, minWidth:0, boxSizing:"border-box" },
+    scoreInput: { background:t.bg, border:`1px solid ${t.border}`, borderRadius:f(10), color:t.text, fontSize:fInput(16), padding:`${f(8)}px ${f(4)}px`, width:f(64), flex:"0 0 auto", textAlign:"center", outline:"none", lineHeight:1.5, minWidth:0, boxSizing:"border-box" },
     btnPrimary: { background:t.accent, border:"none", borderRadius:f(10), color:t.invert ? "#fff" : "#0d1a10", cursor:"pointer", fontSize:f(14), fontWeight:800, padding:`${f(12)}px ${f(16)}px`, whiteSpace:"normal", textAlign:"center", lineHeight:1.4 },
     btnSecondary:{ background:t.card, border:`1px solid ${t.border}`, borderRadius:f(10), color:t.sub, cursor:"pointer", fontSize:f(13), fontWeight:600, padding:`${f(10)}px ${f(16)}px`, marginTop:f(6), lineHeight:1.5 },
     btnDanger:  { background:"rgba(224,80,80,0.1)", border:"1px solid rgba(224,80,80,0.3)", borderRadius:f(8), color:"#e05050", cursor:"pointer", fontSize:f(12), padding:`${f(8)}px ${f(12)}px`, lineHeight:1.5 },

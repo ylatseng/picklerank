@@ -14,10 +14,11 @@ import App from './App.jsx'
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
-    // A new version finished installing in the background. Activate it and
-    // reload immediately so the user always gets the latest build next time
-    // they open the app — no stale "why isn't this updating" confusion.
-    updateSW(true);
+    // A new version finished installing in the background. Let App.jsx show
+    // a brief "Updating..." banner so the reload doesn't look like a random
+    // glitch, then activate the new version and reload.
+    window.dispatchEvent(new CustomEvent('pwa-update-available'));
+    setTimeout(() => updateSW(true), 1200);
   },
   onOfflineReady() {
     // App shell cached for offline use — nothing to do, just informational.

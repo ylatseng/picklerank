@@ -36,10 +36,26 @@ function DraggableFloater({ theme, onOpen }) {
   const btnSize = 50 * z;
   const STORAGE_KEY = "ql_pos";
   const defaultPos = { right: 16, bottom: 76 };
+  // Keeps the button clear of the status bar / notch / Dynamic Island area —
+  // that top-right corner is where iOS intercepts a swipe-down for Control
+  // Center, so a button that ever lands there stops receiving touch events
+  // entirely and looks "stuck". This margin is generous enough to clear that
+  // zone on every iPhone model, including ones with a Dynamic Island.
+  const TOP_SAFE_MARGIN = 110;
+
+  const clamp = (p) => ({
+    right: Math.max(4, Math.min(window.innerWidth - btnSize - 4, p.right)),
+    bottom: Math.max(70, Math.min(window.innerHeight - btnSize - TOP_SAFE_MARGIN, p.bottom)),
+  });
 
   const [pos, setPos] = React.useState(() => {
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || defaultPos; }
-    catch { return defaultPos; }
+    let saved = defaultPos;
+    try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY)) || defaultPos; }
+    catch { saved = defaultPos; }
+    // Self-heal: if a previously-saved position is out of the safe range
+    // (e.g. from before this fix, or an accidental fast swipe), snap it back
+    // into bounds immediately rather than leaving it stuck.
+    return clamp(saved);
   });
   const dragging = React.useRef(false);
   const startTouch = React.useRef(null);
@@ -47,6 +63,15 @@ function DraggableFloater({ theme, onOpen }) {
 
   const posRef = React.useRef(pos);
   posRef.current = pos;
+
+  // Re-clamp on resize/orientation change too — window dimensions on iOS
+  // shift as the address bar shows/hides, and a stale position from a
+  // different viewport size could otherwise drift back out of bounds.
+  React.useEffect(() => {
+    const onResize = () => setPos(p => clamp(p));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const onTouchStart = (e) => {
     dragging.current = true;
@@ -60,9 +85,7 @@ function DraggableFloater({ theme, onOpen }) {
     const dx = touch.clientX - startTouch.current.x;
     const dy = touch.clientY - startTouch.current.y;
     if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved.current = true;
-    const newRight = Math.max(4, Math.min(window.innerWidth - btnSize - 4, startTouch.current.right - dx));
-    const newBottom = Math.max(70, Math.min(window.innerHeight - btnSize - 4, startTouch.current.bottom - dy));
-    setPos({ right: newRight, bottom: newBottom });
+    setPos(clamp({ right: startTouch.current.right - dx, bottom: startTouch.current.bottom - dy }));
   };
   const onTouchEnd = () => {
     dragging.current = false;
@@ -494,6 +517,16 @@ export default function App() {
   }, [hasOfflineChanges]);
   const [syncStatus, setSyncStatus] = useState(null); // null | "syncing" | "done" | "error"
 
+  // Shows a brief banner when a new app version is about to reload in,
+  // fired from main.jsx just before it activates the update. See notes there
+  // — iOS PWAs update on foreground/reopen, not silently in the background.
+  const [appUpdating, setAppUpdating] = useState(false);
+  React.useEffect(() => {
+    const onUpdate = () => setAppUpdating(true);
+    window.addEventListener('pwa-update-available', onUpdate);
+    return () => window.removeEventListener('pwa-update-available', onUpdate);
+  }, []);
+
   useEffect(() => {
     const goOnline = async () => {
       setIsOnline(true);
@@ -789,41 +822,60 @@ export default function App() {
     // or the device switches to someone else.
     return () => {
       clearPresence(pid);
-      setState(prev => ({ ...prev, presence: { ...(prev.presence || {}), [pid]: { ts: 0, sid: "" } } }));
+      setState(prev => ({ ...prev, presence: { ...(prev.presence || {}), [pid]: { ts: 0, sid: "", loginAt: 0 } } }));
     };
   }, [user.myPlayerId]);
 
+  // Session UUID + a locally-captured login timestamp. The login timestamp
+  // is what actually decides which device is "newer" — comparing it is
+  // immune to which device's routine 60s keep-alive ping happens to reach
+  // the Firestore server last (that race was the actual bug: it could make
+  // the brand-new login see itself as the stale session and show it the
+  // "log out" warning instead of the old device).
+  const mySessionId = React.useRef(genId());
+  const myLoginAtRef = React.useRef(null);
   useEffect(() => {
-    if (!user.myPlayerId) return;
+    if (user.myPlayerId && myLoginAtRef.current === null) myLoginAtRef.current = Date.now();
+    if (!user.myPlayerId) myLoginAtRef.current = null;
+  }, [user.myPlayerId]);
+
+  const [dualDeviceWarning, setDualDeviceWarning] = React.useState(false);
+
+  useEffect(() => {
+    if (!user.myPlayerId || dualDeviceWarning) return;
     const pid = user.myPlayerId;
     // Battery optimization: only ping Firebase when the page is visible.
     // Skipping pings in background prevents unnecessary radio wake-ups on mobile.
     const ping = () => {
       if (document.visibilityState === "hidden") return;
       if (!navigator.onLine) return; // skip presence ping when offline — avoids silent Firestore error
-      pingPresence(pid, mySessionId.current);
-      setState(prev => ({ ...prev, presence: { ...(prev.presence || {}), [pid]: { ts: Date.now(), sid: mySessionId.current } } }));
+      pingPresence(pid, mySessionId.current, myLoginAtRef.current);
+      setState(prev => ({ ...prev, presence: { ...(prev.presence || {}), [pid]: { ts: Date.now(), sid: mySessionId.current, loginAt: myLoginAtRef.current } } }));
     };
     ping();
     const interval = setInterval(ping, 60000);
     return () => clearInterval(interval);
-  }, [user.myPlayerId]);
-
-  // Session UUID — generated once per login for dual-device detection
-  const mySessionId = React.useRef(genId());
-  const [dualDeviceWarning, setDualDeviceWarning] = React.useState(false);
+    // Stops pinging (and re-clobbering Firestore with stale data) once this
+    // device has recognized itself as the older, supplanted session.
+  }, [user.myPlayerId, dualDeviceWarning]);
 
   useEffect(() => {
     const pid = user.myPlayerId;
     if (!pid || !isCurrentlyVerified || dualDeviceWarning) return;
     const presenceVal = state.presence?.[pid];
     if (!presenceVal) return;
-    const firestoreTs  = typeof presenceVal === "object" ? presenceVal.ts  : presenceVal;
-    const firestoreSid = typeof presenceVal === "object" ? presenceVal.sid : null;
+    const firestoreTs      = typeof presenceVal === "object" ? presenceVal.ts      : presenceVal;
+    const firestoreSid     = typeof presenceVal === "object" ? presenceVal.sid     : null;
+    const firestoreLoginAt = typeof presenceVal === "object" ? (presenceVal.loginAt || 0) : 0;
     if (!firestoreTs || firestoreTs < 100) return;
     const isRecent = (Date.now() - firestoreTs) < 90000;
     const isDifferentSession = firestoreSid && firestoreSid !== mySessionId.current;
-    if (isRecent && isDifferentSession) setDualDeviceWarning(true);
+    // Only the OLDER login should ever conclude "I've been supplanted" — a
+    // device only shows the warning if the conflicting session's login is
+    // strictly newer than its own. This makes the newly-logged-in device
+    // immune to a stale, late-arriving ping from the device it just replaced.
+    const isNewerLogin = firestoreLoginAt > (myLoginAtRef.current || 0);
+    if (isRecent && isDifferentSession && isNewerLogin) setDualDeviceWarning(true);
   }, [state.presence, user.myPlayerId, isCurrentlyVerified, dualDeviceWarning]);
 
   // ── Compute Active Appearance Settings ─────────────────────────────────────
@@ -923,7 +975,16 @@ export default function App() {
 
   // ── Feature B: In-app event banner (within-1-hour alert) ─────────────────
   const [eventBanner, setEventBanner] = React.useState(null);
-  const [eventBannerDismissed, setEventBannerDismissed] = React.useState({});
+  const [eventBannerDismissed, setEventBannerDismissedRaw] = React.useState(() => {
+    try { return JSON.parse(localStorage.getItem("pr_event_banner_dismissed")) || {}; } catch { return {}; }
+  });
+  const setEventBannerDismissed = (updater) => {
+    setEventBannerDismissedRaw(prev => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      try { localStorage.setItem("pr_event_banner_dismissed", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
 
   React.useEffect(() => {
     const check = () => {
@@ -948,7 +1009,22 @@ export default function App() {
 
   // ── Feature C: RSVP nudge ─────────────────────────────────────────────────
   const [rsvpNudge, setRsvpNudge] = React.useState(null);
-  const [rsvpNudgeDismissed, setRsvpNudgeDismissed] = React.useState({});
+  // Persisted to localStorage (not just React state) so that dismissing the
+  // nudge — or tapping "RSVP →" to go answer it — actually sticks across app
+  // reopens. Previously this reset to {} on every reload, so if someone
+  // dismissed the nudge (or navigated to Events without completing the RSVP
+  // there) it would nag again the very next time they opened the app, even
+  // though from their perspective they'd already "dealt with it".
+  const [rsvpNudgeDismissed, setRsvpNudgeDismissedState] = React.useState(() => {
+    try { return JSON.parse(localStorage.getItem("pr_rsvp_nudge_dismissed")) || {}; } catch { return {}; }
+  });
+  const setRsvpNudgeDismissed = (updater) => {
+    setRsvpNudgeDismissedState(prev => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      try { localStorage.setItem("pr_rsvp_nudge_dismissed", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
 
   React.useEffect(() => {
     const pid = user?.myPlayerId;
@@ -1152,6 +1228,19 @@ export default function App() {
                 user={user}
                 onClose={() => { setShowQuickLog(false); setQuickLogPrefill(null); }}
               />
+            )}
+
+            {/* ── App update banner — shown briefly before the auto-reload for a new version ── */}
+            {appUpdating && (
+              <div style={{
+                position:"fixed", top:0, left:0, right:0, zIndex:4000,
+                background:"#3a7bd5", color:"#fff",
+                padding:"8px 16px", textAlign:"center",
+                paddingTop:"calc(8px + env(safe-area-inset-top))",
+                fontSize:12, fontWeight:700
+              }}>
+                🔄 {t("app_updating")||"Updating to the latest version..."}
+              </div>
             )}
 
             {/* ── Offline banner ── */}
