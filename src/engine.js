@@ -170,6 +170,15 @@ export function ratingConfidence(matchesPlayed = 0, lastMatchDate = null, now = 
 // inactivity-date rule alone — inactivity implies "used to play, then
 // stopped", not "hasn't joined yet" — but IS subject to the games-played
 // minimum, same as anyone else.
+// Shared by App.jsx and Players.jsx for the per-device "starred players" list
+// (favoredPlayerIds). Was previously duplicated independently in both files
+// with identical logic — harmless while they stayed identical, but exactly
+// the kind of thing that silently drifts apart the next time only one of
+// the two call sites gets edited. One source of truth now.
+export function getStarKey(user) {
+  return user?.isAdmin ? '__admin__' : (user?.myPlayerId || '__guest__');
+}
+
 export function isPlayerActive(p, format, inactivityDays = 60, minGames = 0) {
   if (p.rankingsOverride === "show") return true;
   if (p.rankingsOverride === "hide") return false;
@@ -514,6 +523,15 @@ export function blankState() {
 // doc — but is still only ever written as a targeted field patch, never as a
 // full-document overwrite.
 const COLLECTION_FIELDS = ["players", "matches", "trash", "events"];
+// ⚠️ KEEP IN SYNC WITH firestore.rules — the main settings doc's security
+// rule has a matching hasOnly([...]) whitelist. Adding a field here without
+// adding it there too means every write attempt for that field is silently
+// rejected by Firestore itself, with no client-side error surfaced beyond a
+// console.warn — this exact mismatch was the actual root cause of Rankings
+// Settings appearing to "never save" for a long time (v2.2.91). If you add a
+// new field to this list, update firestore.rules in the same change AND
+// re-publish the rules in the Firebase console — a code deploy alone does
+// NOT update security rules.
 const SETTINGS_FIELDS = ["savedGroups", "presence", "logoText", "logoData", "adminPass", "leaderboardFormat", "compareIds", "inactivityDays", "minGamesToShow"];
 
 function subRef(name) {

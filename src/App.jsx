@@ -23,10 +23,10 @@ import {
   setLang, t, replayAllMatches, computeStats,  
   loadState, saveState, blankState, pingPresence, clearPresence, genId, DEFAULT_RATING,
   syncPendingMatches, readPendingMatches, queueMatchOffline, readCache, subscribeToState, clearLocalCache, 
-  queuePlayerOffline, queueTrashOffline, syncPendingPlayers, syncPendingTrash, readPendingPlayers, readPendingTrash
+  queuePlayerOffline, queueTrashOffline, syncPendingPlayers, syncPendingTrash, readPendingPlayers, readPendingTrash,
+  getStarKey
 } from './engine.js';
 
-import { APP_VERSION } from './releases.js';
 import { makeS, APP_MODES, APP_ACCENTS, APP_FONTS } from './styles.js';
 import { Header, BottomNav } from './components/Navigation.jsx';
 
@@ -295,7 +295,8 @@ function WelcomeModal({ players, onSelect, onCreate, onAdminLogin, theme, user, 
             onChange={e => { setLang(e.target.value); setUser({langId: e.target.value}); forceLangRender(n => n + 1); }}
           >
             <option value="en">English</option>
-            <option value="zh_tw">繁體中文</option>
+            <option value="zh_tw">繁體中文（台灣）</option>
+            <option value="zh_hk">繁體中文（香港）</option>
             <option value="zh_cn">简体中文</option>
           </select>
           {/* Zoom adjuster — especially useful when screen is too large */}
@@ -365,6 +366,8 @@ function WelcomeModal({ players, onSelect, onCreate, onAdminLogin, theme, user, 
             <input 
               style={{...S.input, textAlign: "center", letterSpacing: "4px"}} 
               type="password" 
+              inputMode="numeric"
+              pattern="[0-9]*"
               placeholder={t("admin_pass_placeholder")} 
               value={pin}
               onChange={e=>{setPin(e.target.value); setError(false);}}
@@ -423,62 +426,20 @@ function WelcomeModal({ players, onSelect, onCreate, onAdminLogin, theme, user, 
 }
 
 export default function App() {
-  // Register service worker for offline support and PWA install prompt
-  // ── PWA Cache Buster & Service Worker Registration ──
-  React.useEffect(() => {
-    const checkVersionAndRegister = async () => {
-      const storedVersion = localStorage.getItem("pr_app_version");
-      
-      // If the versions don't match, nuke the cache from orbit
-      if (storedVersion !== APP_VERSION) {
-        console.warn(`Version mismatch detected (Stored: ${storedVersion}, Live: ${APP_VERSION}). Purging PWA caches.`);
-        
-        // 1. Unregister all rogue Service Workers
-        if ('serviceWorker' in navigator) {
-          const registrations = await navigator.serviceWorker.getRegistrations();
-          for (let reg of registrations) {
-            await reg.unregister();
-          }
-        }
-        
-        // 2. Delete all browser cache buckets
-        if ('caches' in window) {
-          const keys = await caches.keys();
-          await Promise.all(keys.map(key => caches.delete(key)));
-        }
-        
-        // 3. Update the stored version and force a hard reload from the server
-        localStorage.setItem("pr_app_version", APP_VERSION);
-        window.location.reload(true);
-        return; // Stop execution until the app reloads
-      }
-
-      // If versions match, register the Service Worker normally
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/sw.js', { scope: '/' })
-          .then(reg => {
-            reg.addEventListener('updatefound', () => {
-              const newWorker = reg.installing;
-              newWorker?.addEventListener('statechange', () => {
-                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                  newWorker.postMessage({ type: 'SKIP_WAITING' });
-                  // Force an update check on the next reload
-                  localStorage.removeItem("pr_app_version"); 
-                }
-              });
-            });
-          })
-          .catch(err => console.warn('SW registration failed:', err));
-      }
-    };
-
-    checkVersionAndRegister();
-  }, []);
-
-
-
-
-
+  // NOTE: PWA service worker registration and update handling lives entirely
+  // in main.jsx now (via vite-plugin-pwa's registerSW). This file used to
+  // ALSO have its own separate, hand-rolled registration here — manually
+  // registering /sw.js directly, comparing a stored version string, and on
+  // any mismatch (which is every single deploy) unregistering every service
+  // worker, deleting every cache, and force-reloading immediately, with zero
+  // awareness of the "wait for pending saves before reloading" logic further
+  // down in this same file. Two independent systems were fighting over the
+  // same service worker registration the entire time — this is exactly the
+  // "hand-written service worker conflicting with Workbox" issue that was
+  // supposed to have been fixed already; this leftover copy just never got
+  // removed. Found via a live diagnostics report showing "Version mismatch
+  // detected... Purging PWA caches" warnings on every version bump, which
+  // didn't match anything in main.jsx's actual update flow.
   const [state, setState] = useState(() => blankState());
   // activeView lives in its OWN useState — completely isolated from shared state.
   // This means fetchCloudData, saveState, setShared can NEVER touch it.
@@ -678,6 +639,28 @@ export default function App() {
       }
     };
     fetchCloudData(true);
+
+    // Safety net: flush any leftover pending offline items on startup, in case
+    // they got stuck from a previous session (e.g. the tab was closed before
+    // the browser's 'online' event fired, or reconnected in a way that
+    // doesn't trigger that event). Without this, pending items only ever get
+    // a chance to sync when 'online' fires DURING the current session —
+    // if it doesn't, they'd sit in local storage indefinitely even though
+    // the device is actually online right now.
+    if (navigator.onLine) {
+      const hasPendingOnStartup = readPendingMatches().length > 0 || readPendingPlayers().length > 0 || readPendingTrash().length > 0;
+      if (hasPendingOnStartup) {
+        (async () => {
+          try {
+            await syncPendingMatches();
+            await syncPendingPlayers();
+            await syncPendingTrash();
+          } catch (e) {
+            console.warn("Startup pending-queue flush failed:", e.message);
+          }
+        })();
+      }
+    }
 
     // 🔥 THE FIX: Start listening to Firebase in real-time
     const unsub = subscribeToState((cloudData) => {
@@ -995,7 +978,7 @@ export default function App() {
   // ── Per-user overrides injected into shared state ────────────────────────
   // Stars are keyed by the logged-in player's ID so each person on the same
   // device gets their own private star list.
-  const starKey = user.isAdmin ? '__admin__' : (user.myPlayerId || '__guest__');
+  const starKey = getStarKey(user);
   const appState = useMemo(() => ({
     ...state,
     favoredPlayerIds: (user.starredPlayers || {})[starKey] || []

@@ -111,9 +111,9 @@ export default function StatsView({ players, matches, nav, theme }) {
             const count = matches.filter(m => m.venue === v).length;
             const pct = Math.round((count / matches.length) * 100);
             return (
-              <div key={v} style={{ ...S.lbRow, cursor: "default" }}>
+              <div key={v} style={{ ...S.lbRow, cursor: "pointer" }} onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v)}`, "_blank", "noopener,noreferrer")}>
                 <div style={{ fontSize: 18 * z }}>🏟️</div>
-                <div style={S.lbInfo}><div style={{ fontSize: 13 * z }}>{v}</div></div>
+                <div style={S.lbInfo}><div style={{ fontSize: 13 * z, textDecoration:"underline", textDecorationStyle:"dotted" }}>{v}</div></div>
                 <div style={{ fontSize: 12 * z, color: theme.sub, textAlign: "right" }}>
                   <div>{count} {t("matches_label")||"matches"}</div>
                   <div style={{ fontSize: 10 * z }}>{pct}% of total</div>

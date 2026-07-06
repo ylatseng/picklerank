@@ -44,7 +44,7 @@ function fmtEventDate(iso, opts = {}) {
   const d = new Date(iso);
   if (isNaN(d)) return "Invalid Date"; 
   
-  if (lang === "zh_tw" || lang === "zh_cn") {
+  if (lang === "zh_tw" || lang === "zh_cn" || lang === "zh_hk") {
     const dayNames = ["日","一","二","三","四","五","六"];
     const pad = n => String(n).padStart(2, "0");
     const month = d.getMonth() + 1;
@@ -497,7 +497,16 @@ export default function Events({ state, set, theme, isAdmin, user, nav, onStartS
                 {/* ── Expanded details ── */}
                 {isExpanded && (
                   <div style={{paddingBottom:6*z}}>
-                    <div style={{fontSize:11*z, color:theme.sub, marginBottom:4*z}}>📍 {ev.venue || t("tbd")}</div>
+                    <div style={{fontSize:11*z, color:theme.sub, marginBottom:4*z}}>
+                      📍 {ev.venue ? (
+                        <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.venue)}`}
+                           target="_blank" rel="noopener noreferrer"
+                           onClick={e => e.stopPropagation()}
+                           style={{color:theme.sub, textDecoration:"underline", textDecorationStyle:"dotted"}}>
+                          {ev.venue}
+                        </a>
+                      ) : t("tbd")}
+                    </div>
                     {ev.notes && (
                       <div style={{fontSize:11*z, color:theme.sub, marginBottom:8*z, fontStyle:"italic",
                         paddingLeft:8*z, borderLeft:`2px solid ${theme.border}`}}>

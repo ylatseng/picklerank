@@ -158,7 +158,14 @@ export function MatchCard({match:m, players, theme, isAdmin, onEdit, onDelete, h
               border:`1px solid ${theme.accent}66`, borderRadius:4*z,
               padding:`${1*z}px ${5*z}px`, fontWeight:700}}>⚡</span>
           )}
-          {m.venue&&<span style={{fontSize:11*z,color:theme.sub}}>📍{m.venue}</span>}
+          {m.venue&&(
+            <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.venue)}`}
+               target="_blank" rel="noopener noreferrer"
+               onClick={e => e.stopPropagation()}
+               style={{fontSize:11*z, color:theme.sub, textDecoration:"underline", textDecorationStyle:"dotted"}}>
+              📍{m.venue}
+            </a>
+          )}
         </div>
         <span style={{fontSize:12*z,color:theme.sub}}>{fmtDate(m.date, lang)}</span>
       </div>
@@ -272,7 +279,17 @@ export function MiniMatchCard({match:m,players,theme}){
 
   return (
     <div style={{background:theme.bg,border:`1px solid ${theme.border}`,borderRadius:10*z,padding:"10px 12px",marginBottom:8*z}}>
-      <div style={{fontSize:11*z,color:theme.sub,marginBottom:10*z}}>{fmtDate(m.date)} · {typeTag}{m.venue?` · 📍${m.venue}`:""}</div>
+      <div style={{fontSize:11*z,color:theme.sub,marginBottom:10*z}}>
+        {fmtDate(m.date)} · {typeTag}
+        {m.venue && (
+          <> · <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.venue)}`}
+                  target="_blank" rel="noopener noreferrer"
+                  onClick={e => e.stopPropagation()}
+                  style={{color:theme.sub, textDecoration:"underline", textDecorationStyle:"dotted"}}>
+               📍{m.venue}
+             </a></>
+        )}
+      </div>
       
       {/* Modern Bracket-Style Vertical Layout with Fixed Width Columns */}
       <div style={{display:"flex", flexDirection:"column", gap:8*z}}>

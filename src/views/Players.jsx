@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { t, DEFAULT_RATING, genId, ratingColor, processImage, shortName, isLargeZoom } from '../engine.js';
+import { t, DEFAULT_RATING, genId, ratingColor, processImage, shortName, isLargeZoom, getStarKey } from '../engine.js';
 import { makeS } from '../styles.js';
 import { Sec, Empty, Err, Sel, Avatar, ConfirmInline } from '../components/Shared.jsx';
 import { usePersistentFormState } from '../hooks.js';
@@ -38,7 +38,7 @@ export default function Players({players,state,set,nav,theme,isAdmin,user,setUse
   const editFileInputRef = useRef(null); 
   
   // ── Starred players: per-player, keyed by myPlayerId ─────────────────────
-  const starKey = user?.isAdmin ? '__admin__' : (user?.myPlayerId || '__guest__');
+  const starKey = getStarKey(user);
   const favoredPlayerIds = (user?.starredPlayers || {})[starKey] || [];
 
   function toggleFavorited(id) {

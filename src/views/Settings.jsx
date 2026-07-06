@@ -465,7 +465,7 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
             <button style={{...S.btnSecondary, borderColor: "#e05050", color: "#e05050"}} onClick={handleLogout}>{t("exit_admin_btn")}</button>
             <div style={{borderTop:`1px solid ${theme.border}`, margin:`${8*z}px 0`}} />
             <div style={{display:"flex", gap: 8*z}}>
-              <input style={{...S.input, flex:1}} type="password" placeholder={t("new_passcode_placeholder")} value={newPass} onChange={e=>{setNewPass(e.target.value); setAdminErr("");}}/>
+              <input style={{...S.input, flex:1}} type="password" inputMode="numeric" pattern="[0-9]*" placeholder={t("new_passcode_placeholder")} value={newPass} onChange={e=>{setNewPass(e.target.value.replace(/\D/g,'')); setAdminErr("");}}/>
               <button style={S.btnPrimary} onClick={()=>{
                 if(newPass.trim()) { setShared({adminPass: newPass.trim()}); setNewPass(""); setAdminErr(t("pass_updated")); }
               }}>{t("change_pass_btn")}</button>
@@ -502,7 +502,7 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
       {user.isAdmin && user.myPlayerId && (
         <CSec title={t("admin_sec")} theme={theme}>
           <div style={{display:"flex", gap: 8*z}}>
-            <input style={{...S.input, flex:1}} type="password" placeholder={t("new_passcode_placeholder")} value={newPass} onChange={e=>{setNewPass(e.target.value); setAdminErr("");}}/>
+            <input style={{...S.input, flex:1}} type="password" inputMode="numeric" pattern="[0-9]*" placeholder={t("new_passcode_placeholder")} value={newPass} onChange={e=>{setNewPass(e.target.value.replace(/\D/g,'')); setAdminErr("");}}/>
             <button style={S.btnPrimary} onClick={()=>{
               if(newPass.trim()) { setShared({adminPass: newPass.trim()}); setNewPass(""); setAdminErr(t("pass_updated")); }
             }}>{t("change_pass_btn")}</button>
@@ -519,7 +519,8 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
             <div style={{flex:2}}>
               <Sel value={activeLangId} onChange={v=>updateAppearance('langId', v)} opts={[
                 { value: "en", label: "English" }, 
-                { value: "zh_tw", label: "繁體中文" }, 
+                { value: "zh_tw", label: "繁體中文（台灣）" }, 
+                { value: "zh_hk", label: "繁體中文（香港）" }, 
                 { value: "zh_cn", label: "简体中文" }
               ]} theme={theme} />
             </div>

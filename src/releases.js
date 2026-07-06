@@ -1,9 +1,38 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.91";
-export const APP_UPDATED = "2026-07-05";
+export const APP_VERSION = "2.2.94";
+export const APP_UPDATED = "2026-07-06";
 
 export const RELEASES = [
+    {
+    version: "2.2.94",
+    date: "2026-07-06",
+    title: "Critical Fix: A Second, Rogue Service Worker Was Fighting the Real One This Entire Time",
+    changes: [
+      "🚨 FIX (CRITICAL): Found via a live diagnostics report — App.jsx had its own separate, hand-rolled service worker registration and update mechanism, running in parallel with the proper one in main.jsx that's been carefully tuned across many recent versions. On every single version change, this second system unregistered every service worker, deleted every browser cache, and force-reloaded the page immediately — completely bypassing the 'wait for any pending Firestore save before reloading' safety net from v2.2.89, and likely contributing to a good deal of the PWA update flakiness chased over the last several versions. This is exactly the 'hand-written service worker conflicting with Workbox' issue that was supposed to have already been resolved — this leftover copy just never got removed. Removed entirely; PWA updates now go through main.jsx's mechanism exclusively.",
+      "🐛 FIX: Pending offline items (matches/players/trash awaiting sync) previously only ever got flushed when the browser's 'online' event fired during the current session. If that event didn't fire for any reason — e.g. items left over from a previous session — they could sit indefinitely even while genuinely online. Added a startup check that flushes any leftover pending items if the device is already online when the app loads.",
+    ]
+    },
+    {
+    version: "2.2.93",
+    date: "2026-07-05",
+    title: "Consistency Audit — Fixed Duplicated Logic, Added Safeguards, Verified Full Test Suite",
+    changes: [
+      "✨ IMPROVED: Ran a systematic audit for the exact classes of bug that have bitten this app before — duplicated/shadowed components, Firestore rules drifting from the code that depends on them, missing translation keys, and duplicated business logic. Found the 'starred players' identity logic (getStarKey) was independently duplicated in App.jsx and Players.jsx with identical logic — harmless while identical, but exactly the kind of thing that silently drifts the next time only one copy gets edited. Consolidated into a single shared function.",
+      "🔧 HARDENED: Added explicit cross-reference warnings in both engine.js and firestore.rules pointing at each other, so the settings-fields whitelist (the actual root cause of the long-running Rankings Settings bug) can't silently drift apart again without a very visible comment telling whoever's editing it to update both.",
+      "✅ VERIFIED: Confirmed zero duplicate/shadowed component definitions remain anywhere in the app (the exact bug class that caused the collapsible-arrow inconsistencies). Confirmed all 767 translation keys are present in all 4 languages except one intentionally-dead, never-used key. Ran the full built-in test suite (250 assertions across 13 suites) — all passing, confirming no regressions from recent work.",
+    ]
+    },
+    {
+    version: "2.2.92",
+    date: "2026-07-05",
+    title: "New: Hong Kong Chinese, Google Maps Venue Links, Admin Login Numeric Keypad",
+    changes: [
+      "✨ NEW: Added 繁體中文（香港）(Hong Kong Traditional Chinese) as a selectable language, alongside Taiwan's 繁體中文（台灣）and Simplified Chinese. Starts from the same complete translation set as Taiwan's (both use traditional characters with a similar formal register) — happy to refine specific Hong Kong terminology if anyone spots a word that reads oddly.",
+      "✨ NEW: Venue names are now clickable links to Google Maps (search by name) everywhere they appear — match cards, Events, and the Venues list in Group Stats.",
+      "🐛 FIX: Admin login now brings up the numeric keypad on mobile, matching the player PIN fields. Also made the 'set new admin passcode' fields in Settings numeric-only for consistency, so the keypad is never a mismatch with what's actually allowed to be typed.",
+    ]
+    },
     {
     version: "2.2.91",
     date: "2026-07-05",

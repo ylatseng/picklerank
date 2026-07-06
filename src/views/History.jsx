@@ -145,7 +145,7 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     finalViewMatches.forEach(m => {
       const d = new Date(m.date);
       let key;
-      if (activeLang === "zh_tw" || activeLang === "zh_cn") {
+      if (activeLang === "zh_tw" || activeLang === "zh_cn" || activeLang === "zh_hk") {
         // Manually construct Chinese date string — reliable across all browsers/PWA
         const dayName = dayKeysCN[d.getDay()];
         key = `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日（${dayName}）`;
