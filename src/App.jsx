@@ -195,6 +195,8 @@ function PinVerification({ player, onVerify, onCancel, onAdminLogin, theme }) {
               <input 
                 style={{...S.input, textAlign:"center", fontSize:24*z, letterSpacing:"8px", marginBottom:8*z}} 
                 type="password" 
+                inputMode="numeric"
+                pattern="[0-9]*"
                 maxLength="4" 
                 autoFocus 
                 placeholder="••••"
@@ -343,6 +345,8 @@ function WelcomeModal({ players, onSelect, onCreate, onAdminLogin, theme, user, 
                 <input 
                   style={{...S.input, marginTop:10*z}} 
                   type="password" 
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   maxLength="4" 
                   placeholder={t("pin_placeholder")} 
                   value={pin}
@@ -481,6 +485,7 @@ export default function App() {
   const [activeView, setActiveView] = useState("dashboard");
   const [profileId, setProfileId] = useState(null);
   const [historyPlayerId, setHistoryPlayerId] = useState(null);
+  const [historyDateStr, setHistoryDateStr] = useState(null);
   // Back-navigation history — lets any "‹ back" button return to whatever
   // screen the person actually came from, instead of a hardcoded destination
   // like the dashboard. Pushed onto whenever nav() switches to a genuinely
@@ -525,30 +530,35 @@ export default function App() {
   // Shows a brief banner when a new app version is about to reload in,
   // fired from main.jsx just before it activates the update. See notes there
   // — iOS PWAs update on foreground/reopen, not silently in the background.
+  // The actual listener that reacts to this event lives further down,
+  // once pendingSaveRef/saveInFlightRef exist — see the notes there for why.
   const [appUpdating, setAppUpdating] = useState(false);
-  React.useEffect(() => {
-    const onUpdate = () => setAppUpdating(true);
-    window.addEventListener('pwa-update-available', onUpdate);
-    return () => window.removeEventListener('pwa-update-available', onUpdate);
-  }, []);
 
   useEffect(() => {
     const goOnline = async () => {
       setIsOnline(true);
       setOfflineBannerDismissed(false);
-      
-      const hasPending = hasOfflineChangesRef.current || 
-                         readPendingMatches().length > 0 || 
-                         readPendingPlayers().length > 0 || 
+
+      const hasPending = hasOfflineChangesRef.current ||
+                         readPendingMatches().length > 0 ||
+                         readPendingPlayers().length > 0 ||
                          readPendingTrash().length > 0;
 
       if (!hasPending) {
-         // Even if no offline changes, pull the latest data from server when reconnecting
-         const freshData = await loadState();
-         setState(prev => ({ ...prev, ...freshData }));
-         return;
+        // No queued offline edits to push — nothing to do here. The
+        // real-time listeners set up by subscribeToState() automatically
+        // resume and re-deliver anything that changed while offline as soon
+        // as Firestore's SDK detects reconnection; a separate manual
+        // loadState() fetch here was redundant AND actively harmful — the
+        // browser's 'online' event can fire on minor network blips (far
+        // more often than genuine "was offline, now reconnected"
+        // transitions), and a blind full-state merge from that fetch could
+        // overwrite an in-progress edit (like a Settings field being typed)
+        // with a stale snapshot, race-style, the same bug class as the
+        // subscribeToState fix in v2.2.86 — just via a different code path.
+        return;
       }
-      
+
       setSyncStatus("syncing");
       try {
         // Step 1: Merge queued offline matches into Firestore safely via deduplication
@@ -556,10 +566,11 @@ export default function App() {
         await syncPendingMatches();
         await syncPendingPlayers();
         await syncPendingTrash();
-        
-        // Safely pull everything else down from the cloud
-        const freshData = await loadState();
-        setState(prev => ({ ...prev, ...freshData }));
+
+        // No manual loadState()+merge needed here either — same reasoning
+        // as above. The real-time listeners will naturally pick up our own
+        // just-synced writes (and anything from other devices) as Firestore
+        // delivers them, without a separate blind-merge race window.
 
         // 🚨 CRITICAL FIX: "Step 2" (saveState(currentState)) has been entirely removed here.
         // The app will NO LONGER unconditionally force-push its entire local cache to Firestore 
@@ -800,13 +811,62 @@ export default function App() {
   }, [isLoading, isOnline]);
 
   // Save state outside setState updater — avoids async side-effects in render
+  // saveInFlightRef tracks whether a saveState() call is currently in
+  // progress (network write not yet resolved). This matters for app
+  // updates: if a version-update reload fires while a save is still
+  // in-flight (e.g. right after changing a Settings field), the abrupt
+  // page teardown can abandon that network request before it ever reaches
+  // Firestore — the edit looks like it "reverted" on the next load, when
+  // really it just never made it to the server at all. See the
+  // 'pwa-update-available' listener below, which waits for this to clear
+  // before actually applying the update.
+  const saveInFlightRef = React.useRef(false);
+  const [saveBlockedError, setSaveBlockedError] = React.useState(null);
   React.useEffect(() => {
     if (pendingSaveRef.current && !isLoading) {
       const { base, next } = pendingSaveRef.current;
       pendingSaveRef.current = null;
-      saveState(next, base);
+      saveInFlightRef.current = true;
+      saveState(next, base).then(result => {
+        // permission-denied means Firestore's rules rejected the write
+        // outright — it will NEVER succeed just by retrying, so this is
+        // worth a persistent, visible warning rather than staying silent
+        // like an ordinary offline/connectivity blip does.
+        if (result && result.ok === false && result.code === "permission-denied") {
+          setSaveBlockedError("A change couldn't be saved — Firestore rejected it (permission-denied). This usually means the security rules need updating. Your change is safe locally but hasn't reached the server.");
+        } else if (result && result.ok) {
+          setSaveBlockedError(null);
+        }
+      }).finally(() => { saveInFlightRef.current = false; });
     }
   }, [state, isLoading]);
+
+  // Applies a pending app update, but only once any queued/in-flight save
+  // has actually reached Firestore — otherwise the reload's abrupt page
+  // teardown can abandon that network request mid-flight, so an edit (like
+  // a just-changed Settings field) never actually reaches the server and
+  // silently "reverts" on the next load, even though nothing about the
+  // data-saving logic itself was wrong. Capped at 5s so a genuinely stuck
+  // save (e.g. offline) can't block updates forever — worst case in that
+  // rare scenario, the edit is still safe in the offline queue/local cache
+  // and will sync normally once back online.
+  React.useEffect(() => {
+    const onUpdate = () => {
+      setAppUpdating(true);
+      const start = Date.now();
+      const tryApply = () => {
+        const stillPending = pendingSaveRef.current || saveInFlightRef.current;
+        if (!stillPending || Date.now() - start > 5000) {
+          window.__pickleRankApplyUpdate?.();
+        } else {
+          setTimeout(tryApply, 100);
+        }
+      };
+      tryApply();
+    };
+    window.addEventListener('pwa-update-available', onUpdate);
+    return () => window.removeEventListener('pwa-update-available', onUpdate);
+  }, []);
 
   // Undo removed — use History tab to edit or delete matches
 
@@ -1014,22 +1074,27 @@ export default function App() {
 
   // ── Feature C: RSVP nudge ─────────────────────────────────────────────────
   const [rsvpNudge, setRsvpNudge] = React.useState(null);
-  // Persisted to localStorage (not just React state) so that dismissing the
-  // nudge — or tapping "RSVP →" to go answer it — actually sticks across app
-  // reopens. Previously this reset to {} on every reload, so if someone
-  // dismissed the nudge (or navigated to Events without completing the RSVP
-  // there) it would nag again the very next time they opened the app, even
-  // though from their perspective they'd already "dealt with it".
-  const [rsvpNudgeDismissed, setRsvpNudgeDismissedState] = React.useState(() => {
-    try { return JSON.parse(localStorage.getItem("pr_rsvp_nudge_dismissed")) || {}; } catch { return {}; }
-  });
-  const setRsvpNudgeDismissed = (updater) => {
-    setRsvpNudgeDismissedState(prev => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      try { localStorage.setItem("pr_rsvp_nudge_dismissed", JSON.stringify(next)); } catch {}
-      return next;
-    });
-  };
+  // Dismissal is stored ON the event itself (ev.nudgeDismissedBy — an array
+  // of player ids), synced through Firestore just like RSVP responses.
+  // Previously this lived in localStorage, which is per-device: dismissing
+  // the nudge on your phone had no effect on your iPad, since each device
+  // keeps its own separate copy — dismissing on one device while it kept
+  // reappearing on another was working exactly as localStorage is designed
+  // to, just not how anyone would expect "dismiss" to behave. Tying it to
+  // the player (synced data) instead of the device (local storage) fixes
+  // that: dismiss once, it's dismissed everywhere you're logged in as you.
+  function dismissRsvpNudge(eventId) {
+    const pid = user?.myPlayerId;
+    if (!pid) return;
+    setShared(s => ({
+      ...s,
+      events: (s.events || []).map(e =>
+        e.id === eventId
+          ? { ...e, nudgeDismissedBy: [...new Set([...(e.nudgeDismissedBy || []), pid])] }
+          : e
+      )
+    }));
+  }
 
   React.useEffect(() => {
     const pid = user?.myPlayerId;
@@ -1038,12 +1103,13 @@ export default function App() {
     const now = Date.now();
     const unresponded = events.find(ev => {
       if (!ev.date || new Date(ev.date).getTime() < now) return false;
-      const isInvited = ev.invitees?.includes(pid);
+      const isInvited = (ev.invitees || []).some(id => String(id) === String(pid));
       const hasRsvp = ev.rsvps?.[pid];
-      return isInvited && !hasRsvp && !rsvpNudgeDismissed[ev.id];
+      const dismissed = (ev.nudgeDismissedBy || []).some(id => String(id) === String(pid));
+      return isInvited && !hasRsvp && !dismissed;
     });
     setRsvpNudge(unresponded ? { id: unresponded.id, title: unresponded.title, date: unresponded.date } : null);
-  }, [state.events, user?.myPlayerId, rsvpNudgeDismissed]);
+  }, [state.events, user?.myPlayerId]);
 
   const nav = (view, extra={}) => {
     const mains = document.querySelectorAll("main");
@@ -1060,10 +1126,12 @@ export default function App() {
         setActiveView(prevEntry.view);
         setProfileId(prevEntry.profileId ?? null);
         setHistoryPlayerId(prevEntry.historyPlayerId ?? null);
+        setHistoryDateStr(prevEntry.historyDateStr ?? null);
       } else {
         setActiveView("dashboard");
         setProfileId(null);
         setHistoryPlayerId(null);
+        setHistoryDateStr(null);
       }
       return;
     }
@@ -1072,7 +1140,7 @@ export default function App() {
     // to the same view (e.g. re-selecting a profile) shouldn't pile up
     // duplicate back-stack entries.
     if (view !== activeView) {
-      navHistoryRef.current.push({ view: activeView, profileId, historyPlayerId });
+      navHistoryRef.current.push({ view: activeView, profileId, historyPlayerId, historyDateStr });
       // Cap the stack so a long session of clicking around doesn't grow
       // this unboundedly.
       if (navHistoryRef.current.length > 30) navHistoryRef.current.shift();
@@ -1082,8 +1150,9 @@ export default function App() {
     // extra may contain profileId or historyPlayerId
     if (extra.profileId !== undefined) setProfileId(extra.profileId);
     if (extra.historyPlayerId !== undefined) setHistoryPlayerId(extra.historyPlayerId);
+    if (extra.historyDateStr !== undefined) setHistoryDateStr(extra.historyDateStr);
     // Pass any other extras into shared state (e.g. compareIds)
-    const { profileId: _p, historyPlayerId: _h, ...sharedExtra } = extra;
+    const { profileId: _p, historyPlayerId: _h, historyDateStr: _d, ...sharedExtra } = extra;
     if (Object.keys(sharedExtra).length > 0) setShared(s => ({ ...s, ...sharedExtra }));
   };
 
@@ -1098,7 +1167,7 @@ export default function App() {
     const hasCache = !!readCache();
     const offline = !navigator.onLine;
     return (
-      <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center", height: "100vh", background: "#121212", color: "#50c878", fontSize: "clamp(16px, 5vw, 20px)", fontWeight: "bold", gap: 16, padding: 16, boxSizing: "border-box" }}>
+      <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center", height: "100dvh", background: "#121212", color: "#50c878", fontSize: "clamp(16px, 5vw, 20px)", fontWeight: "bold", gap: 16, padding: 16, boxSizing: "border-box" }}>
         <div>PickleRank 🥒</div>
         {offline && !hasCache ? (
           <div style={{ fontSize: "clamp(12px, 3.5vw, 14px)", color: "#e05050", fontWeight: 700, textAlign: "center", maxWidth: "90vw" }}>
@@ -1182,7 +1251,7 @@ export default function App() {
 
         {/* 3. FORCED SETUP MODE */}
         {(!user.isAdmin && user.pendingAutoLink && !user.myPlayerId) && (
-          <div style={{display: "flex", flexDirection: "column", height: "100vh", background: theme.bg}}>
+          <div style={{display: "flex", flexDirection: "column", height: "100dvh", background: theme.bg}}>
             <div style={{padding: `${16*(theme.zoom||1)}px`, background: theme.nav, display: "flex", alignItems: "center", borderBottom: `1px solid ${theme.border}`}}>
               <button onClick={() => setUserSettings({pendingAutoLink: false})} style={{background: "transparent", border: "none", color: theme.sub, fontSize: 16, cursor: "pointer"}}>← {t("cancel")}</button>
               <div style={{flex: 1, textAlign: "center", color: theme.text, fontWeight: "bold", fontSize: 18}}>{t("create_profile")}</div>
@@ -1205,7 +1274,7 @@ export default function App() {
               {activeView==="kotc"      && <KingOfCourt players={stats} state={appState} set={setShared} nav={nav} theme={theme} isAdmin={user.isAdmin} user={user} showUndo={showUndo} />}
               {activeView==="tourney"   && <TournamentMode players={stats} state={appState} set={setShared} nav={nav} theme={theme} isAdmin={user.isAdmin} user={user} showUndo={showUndo} />}
               {activeView==="compare"   && <Compare players={stats} matches={derivedMatches} compareIds={state.compareIds || []} set={setShared} nav={nav} theme={theme} state={appState} user={user}/>}
-              {activeView==="history"   && <History matches={derivedMatches} players={stats} nav={nav} set={setShared} theme={theme} isAdmin={user.isAdmin} initialPlayerId={historyPlayerId} state={appState} user={user} lang={activeLangId}
+              {activeView==="history"   && <History matches={derivedMatches} players={stats} nav={nav} set={setShared} theme={theme} isAdmin={user.isAdmin} initialPlayerId={historyPlayerId} initialDateStr={historyDateStr} state={appState} user={user} lang={activeLangId}
                 onSaveNote={(matchId, playerId, note) => {
                   setShared(s => ({
                     ...s,
@@ -1285,6 +1354,20 @@ export default function App() {
                   🔄 {t("app_updating")||"Updating to the latest version..."}
                 </div>
                 <style>{`@keyframes pr-spin { to { transform: rotate(360deg); } }`}</style>
+              </div>
+            )}
+
+            {/* ── Save blocked by Firestore rules — persistent until resolved or dismissed ── */}
+            {saveBlockedError && (
+              <div style={{
+                position:"fixed", top:0, left:0, right:0, zIndex:2100,
+                background:"#e0a050", color:"#fff",
+                padding:"8px 16px", fontSize:12, fontWeight:600,
+                paddingTop:"calc(8px + env(safe-area-inset-top))",
+                display:"flex", alignItems:"center", justifyContent:"space-between", gap:8
+              }}>
+                <span>⚠️ {saveBlockedError}{!user.isAdmin ? " Please let your Admin know." : ""}</span>
+                <button onClick={() => setSaveBlockedError(null)} style={{background:"transparent", border:"none", color:"#fff", fontSize:16, cursor:"pointer", flexShrink:0}}>✕</button>
               </div>
             )}
 
@@ -1424,14 +1507,14 @@ export default function App() {
                   <span style={{fontWeight:700, color:theme.accent}}>{rsvpNudge.title}</span>
                   {" — "}{t("going")||"Going"}?
                 </span>
-                <button onClick={() => { setRsvpNudgeDismissed(d => ({...d, [rsvpNudge.id]: true})); nav("events"); }}
+                <button onClick={() => { dismissRsvpNudge(rsvpNudge.id); nav("events"); }}
                   style={{background:theme.accent, border:"none", borderRadius:6,
                     color: theme.invert ? "#fff" : "#0d1a10",
                     cursor:"pointer", fontSize:11*(theme.zoom||1), fontWeight:700,
                     padding:`${4*(theme.zoom||1)}px ${8*(theme.zoom||1)}px`, flexShrink:0}}>
                   RSVP →
                 </button>
-                <button onClick={() => setRsvpNudgeDismissed(d => ({...d, [rsvpNudge.id]: true}))}
+                <button onClick={() => dismissRsvpNudge(rsvpNudge.id)}
                   style={{background:"transparent", border:"none", color:theme.sub,
                     cursor:"pointer", fontSize:13, padding:"0 2px", flexShrink:0}}>
                   ✕

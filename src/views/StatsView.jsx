@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { t, DEFAULT_RATING, computePartnerMatrix } from '../engine.js';
+import { t, DEFAULT_RATING, computePartnerMatrix, toYYYYMMDD } from '../engine.js';
 import { makeS } from '../styles.js';
-import { Sec, StatRow, Avatar } from '../components/Shared.jsx';
+import { Sec, StatRow, Avatar, PlayerPicker } from '../components/Shared.jsx';
 
 // Collapsible section wrapper — same visual style as Sec but with toggle
 function CollapseSec({ title, theme, defaultOpen = true, children }) {
@@ -89,7 +89,10 @@ export default function StatsView({ players, matches, nav, theme }) {
         {topRated && <StatRow icon="🏆" label={t("record_top_rated")} value={`${topRated.name} (${(topRated.ratingDoubles || 3).toFixed(3)})`} theme={theme} />}
         {topStreak && topStreak.streak >= 2 && <StatRow icon="🔥" label={t("record_hot_streak")} value={`${topStreak.name} (${topStreak.streak}W)`} theme={theme} />}
         {biggestUpset && biggestUpsetDelta > 0 && (
-          <div style={{ ...S.lbRow, cursor: "default" }}>
+          <div style={{ ...S.lbRow, cursor: "pointer" }} onClick={() => {
+            const somePlayer = biggestUpset.teams?.flat()?.[0] || null;
+            nav("history", { historyDateStr: toYYYYMMDD(new Date(biggestUpset.date)), historyPlayerId: somePlayer });
+          }}>
             <div style={{ fontSize: 20 * z }}>😮</div>
             <div style={S.lbInfo}>
               <div style={{ fontSize: 13 * z, fontWeight: 600 }}>{t("record_biggest_upset")}</div>
@@ -124,7 +127,7 @@ export default function StatsView({ players, matches, nav, theme }) {
       {/* ── Partner Matrix ────────────────────────────────────────────── */}
       {(() => {
         const matrix = computePartnerMatrix(matches);
-        const activePlayers = players.filter(p => (p.doublesPlayed || 0) > 0);
+        const activePlayers = players.filter(p => (p.doublesPlayed || 0) > 0).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 
         if (activePlayers.length < 2 || Object.keys(matrix).length === 0) return (
           <CollapseSec title={t("partner_matrix_sec")} theme={theme} defaultOpen={false}>
@@ -164,25 +167,15 @@ export default function StatsView({ players, matches, nav, theme }) {
           <CollapseSec title={t("partner_matrix_sec")} theme={theme} defaultOpen={true}>
             <div style={{ fontSize: 11 * z, color: theme.sub, marginBottom: 12 * z }}>{t("partner_matrix_desc")}</div>
 
-            {/* Player picker — compact dropdown instead of pill buttons */}
+            {/* Player picker — searchable bottom-sheet, sorted alphabetically */}
             <div style={{ marginBottom: 16 * z }}>
-              <select
+              <PlayerPicker
+                opts={activePlayers.map(p => ({ value: p.id, label: p.name }))}
                 value={selectedPlayer.id}
-                onChange={e => setSelectedPartnerId(e.target.value)}
-                style={{
-                  width: "100%", padding: `${8 * z}px ${10 * z}px`,
-                  borderRadius: 8 * z, border: `1px solid ${theme.accent}`,
-                  background: theme.card, color: theme.text,
-                  fontSize: 13 * z, fontWeight: 600, cursor: "pointer",
-                  appearance: "none", WebkitAppearance: "none",
-                  backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23888' d='M6 8L1 3h10z'/%3E%3C/svg%3E")`,
-                  backgroundRepeat: "no-repeat", backgroundPosition: "right 10px center",
-                  paddingRight: 28 * z
-                }}>
-                {activePlayers.map(p => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
+                onChange={setSelectedPartnerId}
+                placeholder={t("select_prompt") || "Select…"}
+                theme={theme}
+              />
             </div>
 
             {partnerStats.length === 0 ? (

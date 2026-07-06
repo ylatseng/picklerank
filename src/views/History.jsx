@@ -1,13 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { t, fmtDate, fmtDelta, sortOptionsAlpha, detectRematches, getLang, isPlayerActive } from '../engine.js';
+import { t, fmtDate, fmtDelta, sortOptionsAlpha, detectRematches, getLang, isPlayerActive, toYYYYMMDD } from '../engine.js';
 import { makeS } from '../styles.js';
 import { Sec, CollapsibleSec, Empty, ConfirmInline, Sel, MatchCard, MatchEditModal } from '../components/Shared.jsx';
-
-// Helper to safely format local dates for comparison
-const toYYYYMMDD = (d) => {
-  const pad = n => String(n).padStart(2,'0');
-  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
-};
 
 // Shared rendering for both Daily and Monthly summary cards — totals line
 // plus a per-player W-L + net rating change list.
@@ -46,7 +40,7 @@ function SummaryCard({ summary, theme, z }) {
   );
 }
 
-export default function History({matches,players,nav,set,theme,isAdmin,initialPlayerId,state,user,lang,onSaveNote}) {
+export default function History({matches,players,nav,set,theme,isAdmin,initialPlayerId,initialDateStr,state,user,lang,onSaveNote}) {
   const S=makeS(theme);
   const z = theme.zoom || 1.0;
   
@@ -77,13 +71,23 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
   const [editingMatch,setEditingMatch]=useState(null);
 
   // Calendar States
-  const [cursorDate, setCursorDate] = useState(() => new Date());
-  const [selectedDateStr, setSelectedDateStr] = useState(null); // 'YYYY-MM-DD'
+  const [cursorDate, setCursorDate] = useState(() => initialDateStr ? new Date(initialDateStr) : new Date());
+  const [selectedDateStr, setSelectedDateStr] = useState(initialDateStr || null); // 'YYYY-MM-DD'
   const [calendarMode, setCalendarMode] = useState("month"); // "month" | "year"
 
   useEffect(() => {
     setPlayerFilter(initialPlayerId || "");
   }, [initialPlayerId]);
+
+  // Deep-link support: jumping here from Match of the Day / Biggest Upset
+  // with a specific date should land the calendar on that day, not wherever
+  // it was last left.
+  useEffect(() => {
+    if (initialDateStr) {
+      setSelectedDateStr(initialDateStr);
+      setCursorDate(new Date(initialDateStr));
+    }
+  }, [initialDateStr]);
 
   const getName=id=>players.find(p=>p.id===id)?.name??"Unknown";
 

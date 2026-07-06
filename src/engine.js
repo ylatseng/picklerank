@@ -2,6 +2,14 @@ import { doc, getDoc, getDocs, updateDoc, onSnapshot, collection, writeBatch, de
 import { db } from "./firebase.js";
 // Re-export translation functions so the rest of the app doesn't need path updates
 export { TRANSLATIONS, setLang, getLang, t, fmtDate} from './translations.js';
+
+// Formats a Date as a local YYYY-MM-DD string (for comparing/matching against
+// History's calendar day selection — using local date parts, not UTC, so it
+// matches what a person actually sees on their calendar).
+export function toYYYYMMDD(d) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+}
 import { APP_VERSION } from './releases.js';
 export { db };
 
@@ -212,7 +220,22 @@ export function replayAllMatches(players = [], matches = []) {
       historyMap.doubles[p.id] = p.ratingHistoryDoubles ?? [{ rating: base, date: p.joinedDate || new Date().toISOString() }];
     });
     
-  const orderedMatches = [...matches].sort((a, b) => new Date(a.date) - new Date(b.date));
+  // Sort chronologically, with match id as a deterministic tie-breaker for
+  // matches sharing an identical timestamp. This matters more than it might
+  // look: the date/time picker only has minute precision, so any two
+  // matches logged within the same minute get an identical `date` value —
+  // common for back-to-back Custom-logged matches. Firestore does not
+  // guarantee a stable document read order, so without an explicit
+  // tie-breaker here, a plain stable sort would simply preserve whatever
+  // (possibly different, load to load) order Firestore happened to deliver
+  // same-timestamp matches in — silently reordering the replay and
+  // producing different computed ratings for the exact same match data,
+  // with no new matches involved at all.
+  const orderedMatches = [...matches].sort((a, b) => {
+    const dateDiff = new Date(a.date) - new Date(b.date);
+    if (dateDiff !== 0) return dateDiff;
+    return String(a.id).localeCompare(String(b.id));
+  });
   
   orderedMatches.forEach(match => {
     const isSingles = match.type === "singles";
@@ -759,9 +782,20 @@ export async function saveState(nextShared, prevShared) {
       chunk.forEach(op => op.type === "set" ? batch.set(op.ref, op.data, op.merge ? { merge: true } : undefined) : batch.delete(op.ref));
       await batch.commit();
     }
+    return { ok: true };
   } catch (e) {
     // Offline or error — cache was already written above, so data is safe.
     console.warn("saveState: Firestore unavailable, data cached locally:", e.message);
+    // permission-denied means Firestore's security rules rejected the write
+    // outright — unlike an offline/network blip, this will NEVER self-heal
+    // by retrying, no matter how many times the app tries again. This is
+    // exactly the failure mode that silently blocked Rankings Settings for
+    // a long time: the rules whitelist hadn't been updated to match a
+    // newer field the app was trying to save, so every attempt failed
+    // silently here with nothing visible to the user. Returning the error
+    // code lets the caller surface a real warning for this specific case,
+    // while staying quiet for ordinary connectivity issues.
+    return { ok: false, code: e.code, message: e.message };
   }
 }
 
@@ -1051,11 +1085,32 @@ export function computeSessionSummary(sessionMatches, preMatchPlayers, postMatch
 // ─── Feature: Match of the Day ────────────────────────────────────────────────
 // Finds the single most interesting match from the last 24h (or last session).
 // Scores each match on: upset factor + score tightness + rating swing magnitude.
-export function computeMatchOfDay(matches, players, windowHours = 48) {
-  if (!matches?.length) return null;
-  const cutoff = Date.now() - windowHours * 3600000;
-  const recent = matches.filter(m => m.date && new Date(m.date).getTime() > cutoff);
-  const pool = recent.length > 0 ? recent : matches.slice(-5); // fallback to last 5
+export function computeMatchOfDay(matches, players, dayOffset = 0) {
+  const earliestMatchTime = (matches || []).reduce((min, m) => {
+    const t = m.date ? new Date(m.date).getTime() : Infinity;
+    return t < min ? t : min;
+  }, Infinity);
+
+  if (!matches?.length) return { best: null, label: "", canGoOlder: false };
+
+  const now = new Date();
+  const targetDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset);
+  const windowStart = targetDay.getTime();
+  const windowEnd = new Date(targetDay.getFullYear(), targetDay.getMonth(), targetDay.getDate() + 1).getTime();
+  const label = targetDay.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const canGoOlder = earliestMatchTime < windowStart;
+
+  let pool = matches.filter(m => m.date && new Date(m.date).getTime() >= windowStart && new Date(m.date).getTime() < windowEnd);
+  // "Today" specifically falls back to the most recent matches if nothing's
+  // been logged yet today — keeps the existing behavior of always showing
+  // something interesting on a quiet day. Past days you navigate back to
+  // intentionally show nothing if that specific day had no matches, since
+  // the whole point of browsing back is to see what a specific day
+  // actually had, not a fallback from a different day.
+  if (pool.length === 0 && dayOffset === 0) {
+    pool = matches.slice(-5);
+  }
+  if (pool.length === 0) return { best: null, label, canGoOlder };
 
   const getName = id => players.find(p => p.id === id)?.name ?? "Deleted User";
   let best = null, bestScore = -1;
@@ -1082,7 +1137,7 @@ export function computeMatchOfDay(matches, players, windowHours = 48) {
       best = { match: m, upsetFactor, tightness, maxSwing, winTeam: wTeam.map(getName), loseTeam: lTeam.map(getName) };
     }
   });
-  return best;
+  return { best, label, canGoOlder };
 }
 
 // ─── Feature: Player of the Month ────────────────────────────────────────────
@@ -1094,28 +1149,98 @@ export function computeMatchOfDay(matches, players, windowHours = 48) {
 //   - 5+ games within the current window (active recent participation)
 export const POTM_MIN_TOTAL_GAMES   = 10;
 export const POTM_MIN_WINDOW_GAMES  = 5;
+// Players of the Week uses a lower window-games gate than the month version —
+// a full calendar week naturally has far fewer opportunities to rack up 5
+// games than a full month does, so requiring the same 5 would exclude nearly
+// everyone every single week.
+export const POW_MIN_WINDOW_GAMES   = 2;
 
-export function computePlayerOfMonth(players, matches, days = 30) {
-  const cutoff = Date.now() - days * 86400000;
-  const recentMatches = matches.filter(m => m.date && new Date(m.date).getTime() > cutoff);
-  if (!recentMatches.length) return [];
+// Shared aggregation: given an explicit [windowStart, windowEnd) calendar
+// range, compute each player's net rating gain from matches within that
+// range, ranked highest-first. Using real calendar boundaries (rather than
+// Date.now() - N days) means numbers don't drift day to day just from time
+// passing — they only change when something is actually added within the
+// window, and reset cleanly when the window rolls over (new month / week).
+//
+// For a past (non-current) window, "current rating" is meaningless as the
+// end-of-window rating — a player's rating today reflects everything that's
+// happened since, not just what happened in that specific past window. So
+// the end rating here is reconstructed from the last in-window match's own
+// stored ratingSnaps + ratingDeltas (its rating immediately after that
+// match was played), not the player's live rating.
+function computeRatingGainers(players, matches, windowStart, windowEnd, minWindowGames) {
+  const windowMatches = matches.filter(m => {
+    if (!m.date) return false;
+    const t = new Date(m.date).getTime();
+    return t >= windowStart && t < windowEnd;
+  });
+  if (!windowMatches.length) return [];
 
   return players.map(p => {
-    // Find earliest rating snapshot in the window for this player
-    const playerRecent = recentMatches.filter(m => m.teams?.flat().includes(p.id));
-    if (!playerRecent.length) return null;
+    const playerMatches = windowMatches
+      .filter(m => m.teams?.flat().includes(p.id))
+      .sort((a, b) => {
+        const dateDiff = new Date(a.date) - new Date(b.date);
+        if (dateDiff !== 0) return dateDiff;
+        return String(a.id).localeCompare(String(b.id));
+      });
+    if (!playerMatches.length) return null;
 
     // Eligibility gates
-    if ((p.gamesPlayed || 0) < POTM_MIN_TOTAL_GAMES)  return null;
-    if (playerRecent.length < POTM_MIN_WINDOW_GAMES)  return null;
+    if ((p.gamesPlayed || 0) < POTM_MIN_TOTAL_GAMES) return null;
+    if (playerMatches.length < minWindowGames) return null;
 
-    const earliest = playerRecent[0];
+    const earliest = playerMatches[0];
+    const latest = playerMatches[playerMatches.length - 1];
     const startRating = earliest.ratingSnaps?.[p.id] ?? p.ratingDoubles ?? 3;
-    const endRating = p.ratingDoubles ?? 3;
+    const endRating = (latest.ratingSnaps?.[p.id] ?? startRating) + (latest.ratingDeltas?.[p.id] ?? 0);
     const gain = endRating - startRating;
-    const wins = playerRecent.filter(m => m.teams[m.winnerTeam].includes(p.id)).length;
-    return { id: p.id, name: p.name, gain, wins, played: playerRecent.length, endRating };
+    const wins = playerMatches.filter(m => m.teams[m.winnerTeam].includes(p.id)).length;
+    return { id: p.id, name: p.name, gain, wins, played: playerMatches.length, endRating };
   }).filter(Boolean).sort((a, b) => b.gain - a.gain).slice(0, 5);
+}
+
+// Players of the Month — pinned to an actual calendar month, not a rolling
+// 30-day window (a rolling window would keep shifting day to day even with
+// zero new matches, since old matches age out of it as time passes).
+// monthOffset: 0 = current month, -1 = last month, -2 = two months ago, etc.
+// Returns { results, label, canGoOlder } — label is a human-readable
+// month/year string, canGoOlder tells the UI whether an even-older month
+// has any match data at all (so a "previous" arrow can disable itself
+// instead of paging back through empty months forever).
+export function computePlayerOfMonth(players, matches, monthOffset = 0) {
+  const now = new Date();
+  const targetMonth = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  const windowStart = targetMonth.getTime();
+  const windowEnd = new Date(targetMonth.getFullYear(), targetMonth.getMonth() + 1, 1).getTime();
+  const results = computeRatingGainers(players, matches, windowStart, windowEnd, POTM_MIN_WINDOW_GAMES);
+  const label = targetMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const earliestMatchTime = matches.reduce((min, m) => {
+    const t = m.date ? new Date(m.date).getTime() : Infinity;
+    return t < min ? t : min;
+  }, Infinity);
+  const canGoOlder = earliestMatchTime < windowStart;
+  return { results, label, canGoOlder };
+}
+
+// Players of the Week — pinned to an actual calendar week (Sunday–Saturday),
+// same reasoning as above. weekOffset: 0 = current week, -1 = last week, etc.
+export function computePlayersOfWeek(players, matches, weekOffset = 0) {
+  const now = new Date();
+  const dayOfWeek = now.getDay(); // 0 = Sunday
+  const thisWeekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dayOfWeek);
+  const targetWeekStart = new Date(thisWeekStart.getFullYear(), thisWeekStart.getMonth(), thisWeekStart.getDate() + weekOffset * 7);
+  const windowStart = targetWeekStart.getTime();
+  const windowEnd = new Date(targetWeekStart.getFullYear(), targetWeekStart.getMonth(), targetWeekStart.getDate() + 7).getTime();
+  const results = computeRatingGainers(players, matches, windowStart, windowEnd, POW_MIN_WINDOW_GAMES);
+  const windowEndDisplay = new Date(windowEnd - 86400000); // last day of week, for the label
+  const label = `${targetWeekStart.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${windowEndDisplay.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+  const earliestMatchTime = matches.reduce((min, m) => {
+    const t = m.date ? new Date(m.date).getTime() : Infinity;
+    return t < min ? t : min;
+  }, Infinity);
+  const canGoOlder = earliestMatchTime < windowStart;
+  return { results, label, canGoOlder };
 }
 
 // ─── Feature: Form Indicator ──────────────────────────────────────────────────

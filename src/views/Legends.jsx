@@ -206,6 +206,7 @@ export default function Legends({ theme }) {
           <>
             <Accordion id="1-0" title={t("legend_sec_features", "Features & Stats")}>
               <ItemRow icon="⚡" title={t("legend_motd_title")} desc={t("legend_motd_desc")} />
+              <ItemRow icon="🔥" title={t("legend_pow_title")} desc={t("legend_pow_desc")} />
               <ItemRow icon="📅" title={t("legend_potm_title")} desc={t("legend_potm_desc")} />
               <ItemRow icon="🤝" title={t("legend_team_suggest_title")} desc={t("legend_team_suggest_desc")} />
               <ItemRow icon="🏆" title={t("legend_session_summary_title")} desc={t("legend_session_summary_desc")} />

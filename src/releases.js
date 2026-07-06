@@ -1,9 +1,62 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.86";
+export const APP_VERSION = "2.2.91";
 export const APP_UPDATED = "2026-07-05";
 
 export const RELEASES = [
+    {
+    version: "2.2.91",
+    date: "2026-07-05",
+    title: "Critical Fix: Rankings Settings — Found the Actual Root Cause (Security Rules, Not Code)",
+    changes: [
+      "🚨 FIX (CRITICAL): Finally found why Rankings Settings never actually stuck, no matter how many client-side timing issues got fixed: the Firestore SECURITY RULES whitelist for the settings document was never updated when inactivityDays and minGamesToShow were added to the app — meaning every single save attempt for those two fields was being silently rejected by the server itself, the whole time. This was never fixable from the app code alone. Updated firestore.rules to include both fields — this needs to be re-published in the Firebase console (see firestore.rules) for the fix to take effect.",
+      "✨ NEW: Save failures that are rejected by Firestore's security rules (permission-denied) now show a clear, visible warning banner instead of failing completely silently — this exact class of bug will be immediately obvious going forward instead of quietly hiding for weeks.",
+      "✨ NEW: Match of the Day can now be browsed backward to past days (‹ › arrows when expanded), matching Players of the Week/Month.",
+      "✨ NEW: 'Biggest Upset' in Group Stats now links directly to that match in History.",
+      "🐛 FIX: The player dropdown in the Doubles Partner Matrix was in whatever order players happened to be stored in, not alphabetical. Also replaced it with the same searchable picker used elsewhere in the app, so long rosters can be searched instead of scrolled.",
+    ]
+    },
+    {
+    version: "2.2.90",
+    date: "2026-07-05",
+    title: "Critical Fix: Ratings Could Silently Shift With Zero New Matches; New: Browse Past Weeks/Months, Numeric PIN Keypad",
+    changes: [
+      "🚨 FIX (CRITICAL): Player ratings could genuinely change with no new matches added — confirmed and reproduced. Root cause: matches are replayed in chronological order to compute ratings, sorted by date — but the date/time picker only has minute precision, so any two matches logged within the same minute share an identical timestamp. Firestore doesn't guarantee a consistent document read order, so the relative order of same-timestamp matches could differ between loads, and since ratings compound forward through the replay, a tie flipping the other way could shift every rating computed from that point on — with the exact same underlying match data both times. Fixed by adding match ID as a deterministic tie-breaker, so replay order — and therefore every computed rating — is now identical every single time, regardless of what order Firestore happens to return documents in.",
+      "✨ NEW: Players of the Week and Players of the Month can now be browsed backward to past weeks/months (‹ › arrows when expanded), not just the current one. Past periods correctly show the rating gain as it stood at the end of that specific period, not blended with anything that's happened since.",
+      "✨ IMPROVED: PIN entry fields (login, PIN setup, Settings) now bring up the numeric keypad on mobile instead of the full keyboard, since these are always 4-digit numbers.",
+    ]
+    },
+    {
+    version: "2.2.89",
+    date: "2026-07-05",
+    title: "Critical Fix: Settings Reverting Specifically After App Updates; RSVP Dismissal Now Synced Across Devices",
+    changes: [
+      "🚨 FIX (CRITICAL): Found the specific reason Rankings Settings reverted right after getting an app update. When a new version is detected, the app reloads the page to apply it — but if that reload happened while a just-changed setting was still mid-flight to Firestore (a real network write takes a moment), the abrupt page teardown could abandon that write entirely before it ever reached the server. The edit would then look like it 'reverted' on the next load — because it genuinely never saved in the first place, not because anything read it back incorrectly. Fixed by having the app wait for any pending or in-flight save to actually finish (capped at 5 seconds as a safety net) before applying an update reload.",
+      "🐛 FIX: RSVP nudge dismissal ('✕') was stored per-device (in local storage), so dismissing it on one device had no effect on your other devices — explaining why it could reappear 'randomly' on a different phone/tablet even after you'd already dismissed it elsewhere. Moved dismissal into the event's own synced data, tied to your player rather than the device — dismiss once, it stays dismissed everywhere you're logged in as you.",
+    ]
+    },
+    {
+    version: "2.2.88",
+    date: "2026-07-05",
+    title: "Changed: Players of the Month Pinned to Calendar Month; New: Players of the Week, Ranking Filter Note",
+    changes: [
+      "✨ CHANGED: 'Players of the Month' now uses the actual calendar month (1st through today), not a rolling 30-day window. Previously, numbers could shift day to day even with zero new matches, since old matches would silently age out of the rolling window over time. Now the numbers only change when new matches are actually logged, and reset cleanly on the 1st of each month.",
+      "✨ NEW: 'Players of the Week' — same podium format, pinned to the current calendar week (Sunday through today). Sits between Match of the Day and Players of the Month on the Home tab, collapsible like the others.",
+      "✨ IMPROVED: Renamed 'Player of the Month' → 'Players of the Month' throughout, since it's always shown up to 3 players, not just one.",
+      "✨ NEW: Rankings now shows a note explaining exactly why some players aren't visible — e.g. '2 players hidden — not active within the last 60 days, or fewer than 10 games played' — using the actual thresholds an Admin has set in Settings, so it's never a mystery why someone's name is missing.",
+      "🔧 HARDENED: The RSVP nudge banner's invited-player check now normalizes ID comparisons defensively. If you're still seeing the nudge reappear after RSVP'ing, please let me know the exact steps (which button you tapped, whether it happens every time) so I can dig further — the core logic checks the same underlying data as the RSVP buttons themselves, and I wasn't able to find a definitive root cause from code alone this round.",
+    ]
+    },
+    {
+    version: "2.2.87",
+    date: "2026-07-05",
+    title: "Critical Fix: Second Source of Settings Reverting; iPhone Notch/Fullscreen Fixes",
+    changes: [
+      "🚨 FIX (CRITICAL): Found a SECOND, separate source of settings silently reverting — the v2.2.86 fix closed the race in the real-time listener, but a different code path (the 'back online' handler, triggered by the browser's online event) still did a one-time full-state fetch and blind merge every time it fired. That event can fire on minor network blips, not just genuine reconnections, and each firing risked overwriting an in-progress edit with a stale snapshot — same bug family, different trigger. Removed this redundant fetch entirely: the real-time listeners already resync everything safely and automatically the moment Firestore's SDK detects reconnection, so the manual re-fetch was both unnecessary and actively harmful.",
+      "🐛 FIX: On iPhone, the Quick Log panel's ✕ close button could render underneath the notch/status bar when the panel's content was tall enough to push it there. The panel only accounted for the bottom safe area (for the home indicator), never the top. Now capped so it can never extend into the top safe area.",
+      "🐛 FIX: A couple of full-screen views (the initial loading screen, and first-time profile setup) used the older 100vh unit instead of 100dvh, which is known to miscalculate on iOS Safari/PWA and can leave gaps at the top or bottom. Standardized on 100dvh everywhere, matching what the main app view already correctly used.",
+    ]
+    },
     {
     version: "2.2.86",
     date: "2026-07-05",

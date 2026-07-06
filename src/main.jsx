@@ -20,26 +20,31 @@ installDebugCapture();
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
-    // A new version finished installing in the background. Let App.jsx show
-    // a full-screen "Updating..." overlay, then activate the new version and
-    // reload. We dispatch the event and wait for two animation frames before
-    // calling updateSW(true) — NOT a setTimeout. A prior version used a 1.2s
-    // setTimeout here, but iOS aggressively suspends background timers for
-    // PWAs, so a pending timeout could simply never fire if the page got
-    // backgrounded in that window, leaving the device stuck on the old
-    // version. Two rAFs is a couple of milliseconds, not long enough for
-    // iOS to suspend anything, but it guarantees the browser actually
-    // paints the overlay to the screen before navigation starts — without
-    // this, React's state update and the reload could both happen inside
-    // the same tick, before the browser ever draws a frame, making the
-    // overlay invisible even though the code "worked".
+    // A new version finished installing in the background. Tell App.jsx —
+    // it decides WHEN to actually apply the update (via
+    // window.__pickleRankApplyUpdate below), because it has visibility into
+    // whether a save is currently queued or mid-flight to Firestore. If we
+    // reloaded unconditionally here, an update landing right after someone
+    // changes a Settings field could abandon that write mid-network-request
+    // before it ever reaches the server — the edit would silently "revert"
+    // on the next load, even though nothing about the save logic was wrong.
     window.dispatchEvent(new CustomEvent('pwa-update-available'));
-    requestAnimationFrame(() => requestAnimationFrame(() => updateSW(true)));
   },
   onOfflineReady() {
     // App shell cached for offline use — nothing to do, just informational.
   },
 });
+
+// App.jsx calls this once it's confirmed safe to reload (see the
+// 'pwa-update-available' listener there).
+window.__pickleRankApplyUpdate = () => {
+  // Two rAFs (not a setTimeout) before reloading — long enough to guarantee
+  // the browser actually paints the "Updating..." overlay first, but far
+  // too short for iOS to suspend the tab in between, unlike a prior version
+  // that used a 1.2s setTimeout here and could leave a device permanently
+  // stuck on the old version if it got backgrounded in that window.
+  requestAnimationFrame(() => requestAnimationFrame(() => updateSW(true)));
+};
 
 // Re-check for an update whenever the app regains focus/visibility, AND on a
 // recurring interval while it stays visible. iOS PWAs launched from the home

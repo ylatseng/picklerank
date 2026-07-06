@@ -198,7 +198,7 @@ export default function Players({players,state,set,nav,theme,isAdmin,user,setUse
               <label style={S.label}>{t("notes_optional")}</label>
               <input style={{...S.input,marginBottom:10*z}} placeholder={t("paddle_playstyle_hint")} value={notes} onChange={e=>setNotes(e.target.value)}/>
               <label style={S.label}>{t("security_pin_lbl")}</label>
-              <input style={S.input} type="password" maxLength="4" placeholder={t("pin_placeholder")} value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,''))}/>
+              <input style={S.input} type="password" inputMode="numeric" pattern="[0-9]*" maxLength="4" placeholder={t("pin_placeholder")} value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,''))}/>
             </div>
           </div>
           <div style={{display:"flex", gap:12*z, marginBottom:4*z}}>
@@ -286,7 +286,7 @@ export default function Players({players,state,set,nav,theme,isAdmin,user,setUse
                         {isAdmin && (
                           <>
                             <label style={S.label}>{t("security_pin_lbl")}</label>
-                            <input style={{...S.input, marginBottom:10*z}} type="text" maxLength="4" placeholder={t("pin_placeholder")} value={editPIN} onChange={e=>setEditPIN(e.target.value.replace(/\D/g,''))}/>
+                            <input style={{...S.input, marginBottom:10*z}} type="text" inputMode="numeric" pattern="[0-9]*" maxLength="4" placeholder={t("pin_placeholder")} value={editPIN} onChange={e=>setEditPIN(e.target.value.replace(/\D/g,''))}/>
                             <label style={S.label}>{t("rankings_visibility_lbl")||"Rankings Visibility"}</label>
                             <Sel theme={theme} value={editRankingsOverride} onChange={setEditRankingsOverride} opts={[
                               {value:"",     label:t("rankings_visibility_auto")||"Auto (based on activity)"},

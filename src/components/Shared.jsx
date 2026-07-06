@@ -984,7 +984,7 @@ export function PinManager({ player, hasPIN, theme, onSave }) {
             <>
               <label style={S.label}>{t("current_pin") || "Current PIN"}</label>
               <input style={{...S.input, textAlign:"center", letterSpacing:"6px"}}
-                type="password" maxLength="4" placeholder="••••" value={currentPin}
+                type="password" inputMode="numeric" pattern="[0-9]*" maxLength="4" placeholder="••••" value={currentPin}
                 onChange={e => { setCurrentPin(e.target.value.replace(/\D/g,'')); setErr(""); }} />
             </>
           )}
@@ -992,11 +992,11 @@ export function PinManager({ player, hasPIN, theme, onSave }) {
             <>
               <label style={S.label}>{t("new_pin") || "New PIN (4 digits)"}</label>
               <input style={{...S.input, textAlign:"center", letterSpacing:"6px"}}
-                type="password" maxLength="4" placeholder="••••" value={newPin}
+                type="password" inputMode="numeric" pattern="[0-9]*" maxLength="4" placeholder="••••" value={newPin}
                 onChange={e => { setNewPin(e.target.value.replace(/\D/g,'')); setErr(""); }} />
               <label style={S.label}>{t("confirm_pin") || "Confirm PIN"}</label>
               <input style={{...S.input, textAlign:"center", letterSpacing:"6px"}}
-                type="password" maxLength="4" placeholder="••••" value={confirmPin}
+                type="password" inputMode="numeric" pattern="[0-9]*" maxLength="4" placeholder="••••" value={confirmPin}
                 onChange={e => { setConfirmPin(e.target.value.replace(/\D/g,'')); setErr(""); }} />
             </>
           )}
