@@ -44,7 +44,7 @@ function fmtEventDate(iso, opts = {}) {
   const d = new Date(iso);
   if (isNaN(d)) return "Invalid Date"; 
   
-  if (lang === "zh_tw" || lang === "zh_cn" || lang === "zh_hk") {
+  if (lang === "zh_tw" || lang === "zh_cn" || lang === "zh_hk" || lang === "ja") {
     const dayNames = ["日","一","二","三","四","五","六"];
     const pad = n => String(n).padStart(2, "0");
     const month = d.getMonth() + 1;

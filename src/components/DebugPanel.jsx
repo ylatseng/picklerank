@@ -134,7 +134,7 @@ export default function DebugPanel({ theme, user, onClose }) {
 
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 5000, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
-      <div style={{ background: theme.card, border: `1px solid ${theme.border}`, borderRadius: `20px 20px 0 0`, padding: "20px 16px 32px", width: "100%", maxWidth: 480, maxHeight: "88vh", overflowY: "auto" }}>
+      <div style={{ background: theme.card, border: `1px solid ${theme.border}`, borderRadius: `20px 20px 0 0`, padding: "20px 16px 32px", width: "100%", maxWidth: 480, maxHeight: "88dvh", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16*z }}>
           <div style={{ fontWeight: 800, fontSize: 16*z, color: theme.text }}>🔧 Diagnostics</div>
           <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 22*z, cursor: "pointer", color: theme.text }}>✕</button>

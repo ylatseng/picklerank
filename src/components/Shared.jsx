@@ -391,7 +391,7 @@ export function MatchEditModal({match:m,players,onSave,onClose,theme}) {
 
   return (
     <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",zIndex:500,display:"flex",alignItems:"flex-end",justifyContent:"center"}}>
-      <div style={{background:theme.card,border:`1px solid ${theme.border}`,borderRadius:`${20*(theme?.zoom||z||1)}px ${20*(theme?.zoom||z||1)}px 0 0`,padding:"20px 16px 32px",width:"100%",maxWidth:480,maxHeight:"90vh",overflowY:"auto"}}>
+      <div style={{background:theme.card,border:`1px solid ${theme.border}`,borderRadius:`${20*(theme?.zoom||z||1)}px ${20*(theme?.zoom||z||1)}px 0 0`,padding:"20px 16px 32px",width:"100%",maxWidth:480,maxHeight:"90dvh",overflowY:"auto"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16*z}}>
           <div style={{fontWeight:800,fontSize:16*z, color:theme.text}}>{t("edit_match_title")}</div>
           <button style={{...S.iconBtn,fontSize:22*z}} onClick={onClose}>✕</button>
@@ -767,7 +767,7 @@ export function PlayerPicker({ opts, value, onChange, placeholder, theme, disabl
             background:"rgba(0,0,0,0.5)",
             zIndex:4000, display:"flex", alignItems:"flex-end"}}>
           <div style={{background:theme.card, borderRadius:`${14*z}px ${14*z}px 0 0`,
-            width:"100%", maxHeight: vp ? Math.max(vp.height - 16, 120) : "70vh",
+            width:"100%", maxHeight: vp ? Math.max(vp.height - 16, 120) : "70dvh",
             display:"flex", flexDirection:"column",
             boxShadow:"0 -4px 24px rgba(0,0,0,0.25)"}}>
 

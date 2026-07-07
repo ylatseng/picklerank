@@ -290,7 +290,7 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
       <div data-ql-modal style={{
         background:theme.card, borderRadius:`${20*z}px ${20*z}px 0 0`,
         padding:`${16*z}px ${14*z}px calc(${20*z}px + env(safe-area-inset-bottom, 0px))`,
-        maxHeight:"calc(92vh - env(safe-area-inset-top, 0px))", overflowY:"auto"
+        maxHeight:"calc(90dvh - env(safe-area-inset-top, 0px))", overflowY:"auto"
       }}>
 
         {/* Header */}

@@ -521,7 +521,8 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
                 { value: "en", label: "English" }, 
                 { value: "zh_tw", label: "繁體中文（台灣）" }, 
                 { value: "zh_hk", label: "繁體中文（香港）" }, 
-                { value: "zh_cn", label: "简体中文" }
+                { value: "zh_cn", label: "简体中文" },
+                { value: "ja", label: "日本語" }
               ]} theme={theme} />
             </div>
           </div>

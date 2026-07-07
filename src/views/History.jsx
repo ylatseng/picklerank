@@ -103,7 +103,19 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
         const venue=(m.venue||"").toLowerCase();
         const teams=[m.teamNames?.t1||"",m.teamNames?.t2||""].join(" ").toLowerCase();
         const notes=(m.notes||"").toLowerCase();
-        if(!(names.includes(q)||venue.includes(q)||teams.includes(q)||notes.includes(q))) return false;
+        // For system-generated matches (KOTC/Session/Tournament), the plain
+        // `notes` field is often empty or stale — the actual user-added note
+        // lives in `userNote`, and the auto-generated text itself (e.g.
+        // "King of the Court #4") is only ever reconstructed at render time,
+        // never stored literally. Both were previously invisible to search.
+        const userNote=(m.userNote||"").toLowerCase();
+        let sysNoteText = "";
+        if (m.sysNoteKey) {
+          sysNoteText = t(m.sysNoteKey) || "";
+          Object.entries(m.sysNoteVars || {}).forEach(([k, v]) => { sysNoteText = sysNoteText.replace(`{${k}}`, v); });
+          sysNoteText = sysNoteText.toLowerCase();
+        }
+        if(!(names.includes(q)||venue.includes(q)||teams.includes(q)||notes.includes(q)||userNote.includes(q)||sysNoteText.includes(q))) return false;
       }
       return true;
     });
@@ -145,7 +157,7 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     finalViewMatches.forEach(m => {
       const d = new Date(m.date);
       let key;
-      if (activeLang === "zh_tw" || activeLang === "zh_cn" || activeLang === "zh_hk") {
+      if (activeLang === "zh_tw" || activeLang === "zh_cn" || activeLang === "zh_hk" || activeLang === "ja") {
         // Manually construct Chinese date string — reliable across all browsers/PWA
         const dayName = dayKeysCN[d.getDay()];
         key = `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日（${dayName}）`;

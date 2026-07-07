@@ -1,9 +1,19 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.94";
+export const APP_VERSION = "2.2.95";
 export const APP_UPDATED = "2026-07-06";
 
 export const RELEASES = [
+    {
+    version: "2.2.95",
+    date: "2026-07-06",
+    title: "Fix: Remaining iOS Viewport Gaps (Quick Log Notch, Full-Screen Fill), New: Japanese, Match Notes Search",
+    changes: [
+      "🐛 FIX: The Quick Log panel's notch-overlap fix from an earlier version used the older 'vh' unit for its own height cap, the exact class of iOS viewport-calculation bug already fixed elsewhere — just never applied to this specific spot. Also found and fixed 3 more leftover 'vh' usages elsewhere in the app (Match Edit, Player Picker, Diagnostics panel). Every screen in the app now consistently uses the modern 'dvh' unit, which correctly tracks iOS Safari's actual visible viewport instead of a miscalculated one.",
+      "✨ NEW: Added 日本語 (Japanese) as a selectable language. Honest scope note: this covers the ~120 most visible strings (navigation, dashboard, settings, match logging, common actions) translated properly — anything not yet translated automatically shows in English rather than a raw untranslated key or a rushed low-quality guess, so it's fully safe to use today while more gets translated over time.",
+      "✨ NEW: History search now also searches match notes properly for system-generated matches (KOTC, Session, Tournament) — previously it only checked a mostly-empty legacy field for these match types, missing both any note actually added to them and the auto-generated match description text itself (e.g. searching 'Session' or a round number now works).",
+    ]
+    },
     {
     version: "2.2.94",
     date: "2026-07-06",

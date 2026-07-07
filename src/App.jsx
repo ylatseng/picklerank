@@ -298,6 +298,7 @@ function WelcomeModal({ players, onSelect, onCreate, onAdminLogin, theme, user, 
             <option value="zh_tw">繁體中文（台灣）</option>
             <option value="zh_hk">繁體中文（香港）</option>
             <option value="zh_cn">简体中文</option>
+            <option value="ja">日本語</option>
           </select>
           {/* Zoom adjuster — especially useful when screen is too large */}
           <div style={{display:"flex", alignItems:"center", gap:6*z}}>
