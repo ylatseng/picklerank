@@ -1,12 +1,177 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { 
+import {
   t, ratingColor, ratingLabel, avatarColor, initials, fmtDate, fmtDelta,
-  isoToDatetimeLocal, K_FACTOR, calcExpected, 
+  isoToDatetimeLocal, K_FACTOR, calcExpected, setLang,
   validatePickleballScore, DEFAULT_RATING, WIN_TO_OPTIONS,
-  smartName, isLargeZoom
+  smartName, isLargeZoom, getQuickLogEnabled, toggleQuickLogEnabled
 } from '../engine.js';
-import { makeS } from '../styles.js';
+import { makeS, APP_MODES, APP_ACCENTS, APP_FONTS } from '../styles.js';
 import { ThemeCtx } from '../context.js';
+
+// ── Inline player-name editor — shared by Settings (My Profile) and Profile
+// (own-profile "My Settings" panel) so the two never drift apart. ──────────
+export function NameEditor({ player, myPlayerId, theme, setShared }) {
+  const S = makeS(theme);
+  const z = theme.zoom || 1.0;
+  const [editingName, setEditingName] = useState(false);
+  const [nameVal, setNameVal] = useState(player?.name || "");
+  const saveName = () => {
+    const trimmed = nameVal.trim();
+    if (!trimmed || trimmed === player?.name) { setEditingName(false); return; }
+    setShared(s => ({
+      ...s,
+      players: (s.players||[]).map(p => p.id === myPlayerId ? {...p, name: trimmed} : p)
+    }));
+    setEditingName(false);
+  };
+  return (
+    <div>
+      <div style={{fontSize:12*z, color:theme.sub, marginBottom:10*z}}>{t("link_device_desc")}</div>
+      <div style={{display:"flex", alignItems:"center", gap:8*z, marginBottom:10*z}}>
+        {editingName ? (
+          <>
+            <input value={nameVal} onChange={e=>setNameVal(e.target.value)}
+              onKeyDown={e=>e.key==="Enter"&&saveName()}
+              style={{...S.input, flex:1, margin:0}} autoFocus />
+            <button onClick={saveName} style={{...S.btnPrimary, margin:0, padding:`${6*z}px ${12*z}px`, fontSize:12*z}}>{t("save")||"Save"}</button>
+            <button onClick={()=>setEditingName(false)} style={{...S.btnSecondary, margin:0, padding:`${6*z}px ${10*z}px`, fontSize:12*z}}>✕</button>
+          </>
+        ) : (
+          <>
+            <div style={{flex:1, fontSize:15*z, fontWeight:700, color:theme.text}}>{player?.name || "?"}</div>
+            <button onClick={()=>{ setNameVal(player?.name||""); setEditingName(true); }}
+              style={{...S.btnSecondary, margin:0, padding:`${5*z}px ${10*z}px`, fontSize:11*z}}>
+              ✏️ {t("edit")||"Edit"}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Personal appearance controls (language / theme / font / size / accent) —
+// shared by Settings and Profile so "change your language" only exists in
+// one place. Saves to the logged-in player's own preferences, or to the
+// device if Guest/Admin with no linked player. ─────────────────────────────
+export function AppearanceControls({ user, setUser, theme }) {
+  const S = makeS(theme);
+  const z = theme.zoom || 1.0;
+  const pref = (user.myPlayerId && user.preferences) ? user.preferences[user.myPlayerId] : {};
+  const activeLangId = pref?.langId || user.langId || "en";
+  const activeModeId = pref?.modeId || user.modeId || "sky";
+  const activeAccentId = pref?.accentId || user.accentId || "green";
+  const activeFontId = pref?.fontId || user.fontId || "heiti";
+  const activeZoomLevel = pref?.zoomLevel || user.zoomLevel || 1.0;
+
+  const updateAppearance = (key, val) => {
+    // Apply language change synchronously so t() calls on the very next render
+    // use the correct language — without this, there's a one-render lag.
+    if (key === 'langId') setLang(val);
+    if (user.myPlayerId) {
+      setUser(prev => ({
+        ...prev,
+        preferences: {
+          ...(prev.preferences || {}),
+          [user.myPlayerId]: {
+            ...((prev.preferences || {})[user.myPlayerId] || {}),
+            [key]: val
+          }
+        }
+      }));
+    } else {
+      setUser({ [key]: val });
+    }
+  };
+
+  return (
+    <div style={{display:"flex", flexDirection:"column", gap: 14*z}}>
+      <div style={{display:"flex", alignItems:"center", gap:10*z}}>
+        <label style={{...S.label, margin:0, flex:1}}>{t("lang_sec")}</label>
+        <div style={{flex:2}}>
+          <Sel value={activeLangId} onChange={v=>updateAppearance('langId', v)} opts={[
+            { value: "en", label: "English" },
+            { value: "zh_tw", label: "繁體中文（台灣）" },
+            { value: "zh_hk", label: "繁體中文（香港）" },
+            { value: "zh_cn", label: "简体中文" },
+            { value: "ja", label: "日本語" }
+          ]} theme={theme} />
+        </div>
+      </div>
+
+      <div style={{display:"flex", alignItems:"center", gap:10*z}}>
+        <label style={{...S.label, margin:0, flex:1}}>{t("bg_mode_sec")}</label>
+        <div style={{flex:2}}>
+          <Sel value={activeModeId} onChange={v=>updateAppearance('modeId', v)} opts={APP_MODES.map(m=>({value:m.id, label:m.label}))} theme={theme} />
+        </div>
+      </div>
+
+      <div style={{display:"flex", alignItems:"center", gap:10*z}}>
+        <label style={{...S.label, margin:0, flex:1}}>{t("typography_sec")}</label>
+        <div style={{flex:2}}>
+          <Sel value={activeFontId} onChange={v=>updateAppearance('fontId', v)} opts={APP_FONTS.map(f=>({value:f.id, label:f.label}))} theme={theme} />
+        </div>
+      </div>
+
+      <div style={{display:"flex", alignItems:"center", gap:10*z}}>
+        <label style={{...S.label, margin:0, flex:1}}>{t("display_size_sec")}</label>
+        <div style={{flex:2}}>
+          <Sel value={activeZoomLevel} onChange={v=>updateAppearance('zoomLevel', parseFloat(v))} opts={[
+            { value: 0.85, label: t("size_compact") },
+            { value: 1.0, label: t("size_standard") },
+            { value: 1.15, label: t("size_large") }
+          ]} theme={theme} />
+        </div>
+      </div>
+
+      <div>
+        <label style={{...S.label, marginBottom:8*z}}>{t("accent_style_sec")}</label>
+        <div style={{display:"flex", flexWrap:"wrap", gap:12*z, marginTop: 4*z}}>
+          {APP_ACCENTS.map(a=>{
+            const active = activeAccentId === a.id;
+            return (
+              <button key={a.id} onClick={()=>updateAppearance('accentId', a.id)} title={a.label}
+                style={{
+                  width: 28*z, height: 28*z, borderRadius: "50%", background: a.hex, padding: 0, cursor: "pointer",
+                  border: active ? `2px solid ${theme.bg}` : "none",
+                  outline: active ? `2px solid ${a.hex}` : "none",
+                  boxShadow: active ? `0 0 8px ${a.hex}66` : "none"
+                }}
+              />
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Quick Log floater on/off toggle — shared by Settings and Profile. ──────
+export function QuickLogToggle({ user, setUser, theme }) {
+  const z = theme.zoom || 1.0;
+  const isEnabled = getQuickLogEnabled(user);
+  const toggle = () => toggleQuickLogEnabled(user, setUser);
+  return (
+    <div style={{display:"flex", justifyContent:"space-between", alignItems:"center"}}>
+      <div>
+        <div style={{fontSize:13*z, color:theme.text}}>{t("quick_log_floater")||"Quick Log Button"}</div>
+        <div style={{fontSize:11*z, color:theme.sub, marginTop:3*z}}>
+          {t("ql_floater_desc")||"Show the ⚡ floating button for rapid score entry"}
+        </div>
+      </div>
+      <button onClick={toggle} style={{
+        width:44*z, height:26*z, borderRadius:13*z, border:"none", cursor:"pointer",
+        background: isEnabled ? theme.accent : theme.border,
+        position:"relative", transition:"background 0.2s", flexShrink:0
+      }}>
+        <div style={{
+          position:"absolute", top:3*z, left: isEnabled ? (44-20)*z : 3*z,
+          width:20*z, height:20*z, borderRadius:"50%", background:"#fff", transition:"left 0.2s"
+        }}/>
+      </button>
+    </div>
+  );
+}
 
 // ─── Radar Chart ──────────────────────────────────────────────────────────────
 export function RadarChart({player, theme}) {
@@ -118,7 +283,11 @@ function renderMatchNote(m, z) {
     const vars = m.sysNoteVars || {};
     let sysText = t(m.sysNoteKey) || m.notes?.split(" — ")[0] || "";
     Object.entries(vars).forEach(([k,v]) => { sysText = sysText.replace("{"+k+"}", v); });
-    return m.userNote ? sysText + " — " + m.userNote : sysText;
+    // Auto-generated note on its own line, user's added note on the line
+    // below it — inline " — " concatenation made an appended note read as
+    // a continuation of the same sentence instead of a distinct addition.
+    if (!m.userNote) return sysText;
+    return (<>{sysText}<br/>{m.userNote}</>);
   }
   return m.notes;
 }
@@ -220,6 +389,33 @@ export function MatchCard({match:m, players, theme, isAdmin, onEdit, onDelete, h
         </div>
       ) : null; })()}
 
+      {/* Personal note — kept right below the regular note so both notes read together.
+          Horizontal padding matches the regular note box above so the icons line up. */}
+      {showNote && (
+        <div style={{marginBottom:12*z, padding:"0 10px", display:"flex", gap:6*z, alignItems:"flex-start"}}>
+          <textarea
+            value={noteText}
+            onChange={e=>setNoteText(e.target.value)}
+            placeholder={t("personal_note_placeholder")||"Add your personal note..."}
+            style={{flex:1, fontSize:11*z, padding:`${6*z}px`, borderRadius:6*z,
+              border:`1px solid ${theme.accent}66`, background:theme.bg, color:theme.text,
+              resize:"none", height:52*z, outline:"none"}}
+          />
+          <button onClick={()=>{ onSaveNote(m.id, myPlayerId, noteText); setShowNote(false); }}
+            style={{...S.btnPrimary, padding:`${6*z}px ${10*z}px`, marginTop:0, fontSize:11*z}}>
+            {t("save")||"Save"}
+          </button>
+        </div>
+      )}
+      {/* Display saved note if not editing. whiteSpace:pre-wrap preserves the
+          line breaks typed into the textarea above — plain text collapses
+          them by default. */}
+      {!showNote && noteText && (
+        <div style={{fontSize:11*z, color:theme.accent, marginBottom:12*z, padding:"0 10px", fontStyle:"italic", display:"flex", alignItems:"flex-start", gap:6*z}}>
+          <span>✍️</span><span style={{whiteSpace:"pre-wrap"}}>{noteText}</span>
+        </div>
+      )}
+
       <div style={{display:"flex", alignItems:"center", gap:4*z}}>
         {/* Rating delta pill — left, doesn't grow */}
         {pSnap != null && (
@@ -241,29 +437,6 @@ export function MatchCard({match:m, players, theme, isAdmin, onEdit, onDelete, h
           {isAdmin && onDelete && <button style={S.iconBtn} onClick={()=>onDelete(m.id)}>🗑️</button>}
         </div>
       </div>
-      {/* Personal note */}
-      {showNote && (
-        <div style={{marginTop:8*z, display:"flex", gap:6*z, alignItems:"flex-start"}}>
-          <textarea
-            value={noteText}
-            onChange={e=>setNoteText(e.target.value)}
-            placeholder={t("personal_note_placeholder")||"Add your personal note..."}
-            style={{flex:1, fontSize:11*z, padding:`${6*z}px`, borderRadius:6*z,
-              border:`1px solid ${theme.accent}66`, background:theme.bg, color:theme.text,
-              resize:"none", height:52*z, outline:"none"}}
-          />
-          <button onClick={()=>{ onSaveNote(m.id, myPlayerId, noteText); setShowNote(false); }}
-            style={{...S.btnPrimary, padding:`${6*z}px ${10*z}px`, marginTop:0, fontSize:11*z}}>
-            {t("save")||"Save"}
-          </button>
-        </div>
-      )}
-      {/* Display saved note if not editing */}
-      {!showNote && noteText && (
-        <div style={{fontSize:11*z, color:theme.accent, marginTop:6*z, fontStyle:"italic", display:"flex", gap:4*z}}>
-          <span>✍️</span><span>{noteText}</span>
-        </div>
-      )}
       {expanded && <MatchEloBreakdown match={m} players={players} theme={theme} />}
     </div>
   );
@@ -369,7 +542,15 @@ export function MatchEditModal({match:m,players,onSave,onClose,theme}) {
     }
     if(t1w===t2w) return setErr(t("err_clear_winner"));
     const winnerTeam=t1w>t2w?0:1;
-    const newDate=date?new Date(date).toISOString():m.date;
+    // The datetime-local input only carries minute precision, so if it's
+    // rebuilt into an ISO date unconditionally, unrelated edits (e.g. just
+    // adding a note) silently drop the original seconds. Session/KOTC/
+    // Tournament rounds are staggered by 1 second specifically to control
+    // their order in History — losing that precision on every save collapses
+    // same-minute matches into ties and scrambles the order. Only rebuild
+    // the date when the user actually changed it.
+    const dateChanged = date !== isoToDatetimeLocal(m.date);
+    const newDate = dateChanged && date ? new Date(date).toISOString() : m.date;
 
     const updated = {...m,date:newDate,venue:venue.trim()||null,games:parsedGames,winnerTeam,team1Wins:t1w,team2Wins:t2w,winTo,winBy};
     if (isSystemNote) {
@@ -558,7 +739,7 @@ export function EditBaseRating({player:p,set,theme}) {
   }
 
   return (
-    <Sec title={t("base_rating_sec")} theme={theme}>
+    <CollapsibleSec title={t("base_rating_sec")} theme={theme} defaultOpen={false}>
       <div style={{fontSize:13*z,color:theme.sub,marginBottom:10*z,lineHeight:1.5}}>{t("base_rating_desc")}</div>
       <div style={{display:"flex",gap:10*z,marginBottom:10*z}}>
         {[
@@ -601,7 +782,7 @@ export function EditBaseRating({player:p,set,theme}) {
       ):(
         <button style={S.btnSecondary} onClick={startEdit}>{t("edit_starting_rating")}</button>
       )}
-    </Sec>
+    </CollapsibleSec>
   );
 }
 

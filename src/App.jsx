@@ -24,11 +24,16 @@ import {
   loadState, saveState, blankState, pingPresence, clearPresence, genId, DEFAULT_RATING,
   syncPendingMatches, readPendingMatches, queueMatchOffline, readCache, subscribeToState, clearLocalCache, 
   queuePlayerOffline, queueTrashOffline, syncPendingPlayers, syncPendingTrash, readPendingPlayers, readPendingTrash,
-  getStarKey
+  getStarKey, getQuickLogEnabled, toggleQuickLogEnabled
 } from './engine.js';
 
 import { makeS, APP_MODES, APP_ACCENTS, APP_FONTS } from './styles.js';
 import { Header, BottomNav } from './components/Navigation.jsx';
+
+// Per-player login history and page-view activity logs are both capped at
+// this length (oldest entries drop off) — was 50, raised since page-view
+// tracking now shares the same array-append pattern and fills up faster.
+const ACTIVITY_LOG_CAP = 200;
 
 // ── Draggable Quick Log Floater — proper component so hooks are valid ────────
 function DraggableFloater({ theme, onOpen }) {
@@ -448,6 +453,16 @@ export default function App() {
   const [profileId, setProfileId] = useState(null);
   const [historyPlayerId, setHistoryPlayerId] = useState(null);
   const [historyDateStr, setHistoryDateStr] = useState(null);
+  // History's Filter & Search moved out of its own card into a header icon
+  // (matches the Quick Log icon pattern) — the open/closed state and active
+  // filter count live here so Header can render/control them, while the
+  // actual filter values (search text, type, mode, player) stay local to
+  // History.jsx as they always have.
+  const [historyFilterOpen, setHistoryFilterOpen] = useState(false);
+  const [historyFilterCount, setHistoryFilterCount] = useState(0);
+  useEffect(() => {
+    if (activeView !== "history") setHistoryFilterOpen(false);
+  }, [activeView]);
   // Back-navigation history — lets any "‹ back" button return to whatever
   // screen the person actually came from, instead of a hardcoded destination
   // like the dashboard. Pushed onto whenever nav() switches to a genuinely
@@ -717,7 +732,7 @@ export default function App() {
       players: (s.players || []).map(p => {
         if (p.id !== user.myPlayerId) return p;
         const entry = { at: Date.now() };
-        const history = [...(p.loginHistory || []), entry].slice(-50);
+        const history = [...(p.loginHistory || []), entry].slice(-ACTIVITY_LOG_CAP);
         return { ...p, loginHistory: history, lastLoginAt: Date.now() };
       })
     }));
@@ -936,9 +951,7 @@ export default function App() {
   const activeAccentId = pref?.accentId || user.accentId || "green";
   const activeFontId = pref?.fontId || user.fontId || "heiti";
   const activeZoomLevel = pref?.zoomLevel || user.zoomLevel || 1.0;
-  const quickLogEnabled = user.myPlayerId
-    ? (pref?.quickLogEnabled ?? true)   // linked player: only their pref, default true
-    : (user.quickLogEnabled ?? true);    // global admin: their root setting, default true
+  const quickLogEnabled = getQuickLogEnabled(user);
 
   // setLang is called in a useEffect below to avoid running on every render
   
@@ -999,6 +1012,9 @@ export default function App() {
   },[stats, state.leaderboardFormat]);
 
   const profilePlayer = profileId ? stats.find(p=>p.id===profileId) : null;
+  // The header's identity badge always shows the logged-in player, not
+  // whichever profile is currently being viewed — see Header below.
+  const myOwnPlayer = user.myPlayerId ? stats.find(p=>p.id===user.myPlayerId) : null;
 
   // ── Feature A: Re-register SW event notifications on every app open ──────
   React.useEffect(() => {
@@ -1095,6 +1111,24 @@ export default function App() {
     setRsvpNudge(unresponded ? { id: unresponded.id, title: unresponded.title, date: unresponded.date } : null);
   }, [state.events, user?.myPlayerId]);
 
+  // Records which tab/page each logged-in player visits, so Admin can review
+  // activity in Settings → Login Activity. Only tracked for players linked
+  // to this device — guests and an admin who hasn't linked to a player have
+  // no player record to attach it to. Callers only invoke this when the
+  // view actually changes, so repeat taps on the same tab don't spam it.
+  const trackPageView = (view) => {
+    if (!user.myPlayerId) return;
+    setShared(s => ({
+      ...s,
+      players: (s.players || []).map(p => {
+        if (p.id !== user.myPlayerId) return p;
+        const entry = { view, at: Date.now() };
+        const views = [...(p.pageViews || []), entry].slice(-ACTIVITY_LOG_CAP);
+        return { ...p, pageViews: views };
+      })
+    }));
+  };
+
   const nav = (view, extra={}) => {
     const mains = document.querySelectorAll("main");
     const m = mains[mains.length - 1];
@@ -1111,11 +1145,13 @@ export default function App() {
         setProfileId(prevEntry.profileId ?? null);
         setHistoryPlayerId(prevEntry.historyPlayerId ?? null);
         setHistoryDateStr(prevEntry.historyDateStr ?? null);
+        if (prevEntry.view !== activeView) trackPageView(prevEntry.view);
       } else {
         setActiveView("dashboard");
         setProfileId(null);
         setHistoryPlayerId(null);
         setHistoryDateStr(null);
+        if (activeView !== "dashboard") trackPageView("dashboard");
       }
       return;
     }
@@ -1128,6 +1164,7 @@ export default function App() {
       // Cap the stack so a long session of clicking around doesn't grow
       // this unboundedly.
       if (navHistoryRef.current.length > 30) navHistoryRef.current.shift();
+      trackPageView(view);
     }
 
     setActiveView(view);
@@ -1139,6 +1176,29 @@ export default function App() {
     const { profileId: _p, historyPlayerId: _h, historyDateStr: _d, ...sharedExtra } = extra;
     if (Object.keys(sharedExtra).length > 0) setShared(s => ({ ...s, ...sharedExtra }));
   };
+
+  // Linked players land on their own Profile tab (not the group Dashboard)
+  // when they open the app — Settings is no longer a bottom-nav destination,
+  // so Profile is now effectively "home" for anyone with a linked player.
+  // A pure Admin with no linked player has no profile to show, so they still
+  // land on Dashboard.
+  //
+  // Fires once per distinct player login (tracked by ID, not a plain
+  // once-ever flag) so it never fights a manual navigation made right after
+  // opening, but still re-fires correctly if someone logs out and a
+  // different person logs in on the same device within the same tab
+  // session — a plain "already fired" ref would silently stop defaulting
+  // for every login after the first one until the page is fully reloaded.
+  const lastDefaultedPlayerIdRef = useRef(null);
+  useEffect(() => {
+    if (!user.myPlayerId) { lastDefaultedPlayerIdRef.current = null; return; }
+    const mainAppVisible = user.isAdmin || isCurrentlyVerified;
+    if (!mainAppVisible) return;
+    if (lastDefaultedPlayerIdRef.current === user.myPlayerId) return;
+    lastDefaultedPlayerIdRef.current = user.myPlayerId;
+    setActiveView("profile");
+    setProfileId(user.myPlayerId);
+  }, [user.myPlayerId, user.isAdmin, isCurrentlyVerified]);
 
   // Scroll to top after every view change
   useEffect(() => {
@@ -1185,7 +1245,7 @@ export default function App() {
                  players: (s.players || []).map(p => {
                    if (p.id !== id) return p;
                    const entry = { at: Date.now() };
-                   const history = [...(p.loginHistory || []), entry].slice(-50);
+                   const history = [...(p.loginHistory || []), entry].slice(-ACTIVITY_LOG_CAP);
                    return { ...p, loginHistory: history, lastLoginAt: Date.now() };
                  })
                }));
@@ -1216,7 +1276,7 @@ export default function App() {
                  players: (s.players || []).map(p => {
                    if (p.id !== user.myPlayerId) return p;
                    const entry = { at: Date.now() };
-                   const history = [...(p.loginHistory || []), entry].slice(-50);
+                   const history = [...(p.loginHistory || []), entry].slice(-ACTIVITY_LOG_CAP);
                    return { ...p, loginHistory: history, lastLoginAt: Date.now() };
                  })
                }));
@@ -1250,7 +1310,11 @@ export default function App() {
         {/* 4. MAIN FULL APP */}
         {(user.isAdmin || (user.myPlayerId && isCurrentlyVerified)) && (
           <>
-            <Header activeView={activeView} nav={nav} profilePlayer={profilePlayer} theme={theme} isAdmin={user.isAdmin}/>
+            <Header activeView={activeView} nav={nav} profilePlayer={profilePlayer} myPlayer={myOwnPlayer} theme={theme} isAdmin={user.isAdmin}
+              isOwnProfileView={activeView === "profile" && !!user.myPlayerId && profileId === user.myPlayerId}
+              quickLogEnabled={quickLogEnabled} onToggleQuickLog={() => toggleQuickLogEnabled(user, setUserSettings)}
+              historyFilterOpen={historyFilterOpen} historyFilterCount={historyFilterCount}
+              onToggleHistoryFilter={() => setHistoryFilterOpen(v => !v)}/>
             <main style={makeS(theme).main}>
               {activeView==="dashboard" && <Dashboard players={leaderboard} rawStats={stats} state={appState} matches={derivedMatches} nav={nav} theme={theme} set={setShared} format={state.leaderboardFormat} user={user} setUser={setUserSettings}/>}
               {activeView==="log"       && <LogMatch state={appState} players={stats} set={setShared} nav={nav} theme={theme} user={user} showUndo={showUndo} />}
@@ -1259,6 +1323,7 @@ export default function App() {
               {activeView==="tourney"   && <TournamentMode players={stats} state={appState} set={setShared} nav={nav} theme={theme} isAdmin={user.isAdmin} user={user} showUndo={showUndo} />}
               {activeView==="compare"   && <Compare players={stats} matches={derivedMatches} compareIds={state.compareIds || []} set={setShared} nav={nav} theme={theme} state={appState} user={user}/>}
               {activeView==="history"   && <History matches={derivedMatches} players={stats} nav={nav} set={setShared} theme={theme} isAdmin={user.isAdmin} initialPlayerId={historyPlayerId} initialDateStr={historyDateStr} state={appState} user={user} lang={activeLangId}
+                filterOpen={historyFilterOpen} onCloseFilter={() => setHistoryFilterOpen(false)} onFilterCountChange={setHistoryFilterCount}
                 onSaveNote={(matchId, playerId, note) => {
                   setShared(s => ({
                     ...s,
@@ -1280,7 +1345,7 @@ export default function App() {
                   setShowQuickLog(true);
                 }}
               />}
-              {activeView==="profile"   && profilePlayer && <Profile player={profilePlayer} matches={derivedMatches} players={stats} nav={nav} set={setShared} theme={theme} isAdmin={user.isAdmin} user={user} setUser={setUserSettings}/>}
+              {activeView==="profile"   && profilePlayer && <Profile player={profilePlayer} matches={derivedMatches} players={stats} nav={nav} set={setShared} theme={theme} isAdmin={user.isAdmin} user={user} setUser={setUserSettings} state={appState}/>}
               {activeView==="stats"     && <StatsView players={stats} matches={derivedMatches} nav={nav} theme={theme} user={user}/>}
               {activeView==="settings"  && <Settings state={appState} user={user} setShared={setShared} setUser={setUserSettings} nav={nav} theme={theme} matchCount={matches.length} isLargeDataset={isLargeDataset}/>}
               {activeView==="trash"     && <Trash state={appState} set={setShared} theme={theme} isAdmin={user.isAdmin} />}
@@ -1295,7 +1360,7 @@ export default function App() {
                 }}
               />}
             </main>
-            <BottomNav active={activeView} nav={nav} theme={theme}/>
+            <BottomNav active={activeView} nav={nav} theme={theme} myPlayerId={user.myPlayerId} profileId={profileId}/>
 
             {/* ── Quick Log floating button — draggable ── */}
             {quickLogEnabled && (user.isAdmin || isCurrentlyVerified || (user.myPlayerId && !user.pendingAutoLink)) && !showQuickLog && (

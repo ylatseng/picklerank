@@ -1,7 +1,56 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { t, fmtDate, fmtDelta, sortOptionsAlpha, detectRematches, getLang, isPlayerActive, toYYYYMMDD } from '../engine.js';
+import { t, fmtDate, fmtDelta, sortOptionsAlpha, detectRematches, getLang, isPlayerActive, toYYYYMMDD, groupMatchesIntoEvents } from '../engine.js';
 import { makeS } from '../styles.js';
 import { Sec, CollapsibleSec, Empty, ConfirmInline, Sel, MatchCard, MatchEditModal } from '../components/Shared.jsx';
+
+// One collapsible card per past Session / KOTC / Tournament event — same
+// visual language as SummaryCard (Daily/Monthly Summary), but scoped to a
+// single event instance instead of a calendar period, with a champion/king
+// callout up top since that's the thing people actually want to look up
+// ("who won King of the Court last week?").
+function EventSummaryCard({ group, theme, z, isOpen, onToggle }) {
+  const titleFor = g => {
+    if (g.mode === "session") return t("session_summary_event_title") || "Session Summary";
+    if (g.mode === "kotc") return t("kotc_summary_event_title") || "KOTC Match Summary";
+    if (g.mode === "se") return `${t("format_se") || "Single Elimination"} ${t("summary_lbl") || "Summary"}`;
+    if (g.mode === "de") return `${t("format_de") || "Double Elimination"} ${t("summary_lbl") || "Summary"}`;
+    return `${t("format_rr") || "Round Robin"} ${t("summary_lbl") || "Summary"}`;
+  };
+  const dateLabel = group.date ? fmtDate(group.date) : "";
+  return (
+    <div style={{background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: 10*z, marginBottom: 10*z, overflow: "hidden"}}>
+      <button onClick={onToggle} style={{
+        width:"100%", display:"flex", justifyContent:"space-between", alignItems:"center",
+        background:"transparent", border:"none", cursor:"pointer", padding:`${10*z}px ${12*z}px`, textAlign:"left"
+      }}>
+        <div style={{minWidth:0}}>
+          <div style={{fontSize:13*z, fontWeight:800, color:theme.text, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>
+            {group.icon} {titleFor(group)} #{group.num}
+          </div>
+          <div style={{fontSize:10*z, color:theme.sub, marginTop:2*z}}>
+            {dateLabel}{group.venue ? ` · 📍 ${group.venue}` : ""}
+          </div>
+        </div>
+        <span style={{fontSize:10*z, color:theme.sub, flexShrink:0, marginLeft:8*z, transform: isOpen ? "rotate(180deg)" : "none", transition:"transform 0.2s"}}>▾</span>
+      </button>
+      {isOpen && (
+        <div style={{padding:`0 ${12*z}px ${12*z}px`}}>
+          {group.champion && (
+            <div style={{
+              background:"rgba(240,192,64,0.12)", border:"1px solid rgba(240,192,64,0.35)",
+              borderRadius:8*z, padding:`${8*z}px ${10*z}px`, marginBottom:10*z, textAlign:"center"
+            }}>
+              <span style={{fontSize:12*z, fontWeight:800, color:"#f0c040"}}>
+                {group.mode === "kotc" ? "👑" : "🏆"} {group.mode === "kotc" ? (t("king_lbl")||"King") : (t("champion_lbl")||"Champion")}: {group.champion.label}
+              </span>
+            </div>
+          )}
+          <SummaryCard summary={group} theme={theme} z={z} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 // Shared rendering for both Daily and Monthly summary cards — totals line
 // plus a per-player W-L + net rating change list.
@@ -40,7 +89,7 @@ function SummaryCard({ summary, theme, z }) {
   );
 }
 
-export default function History({matches,players,nav,set,theme,isAdmin,initialPlayerId,initialDateStr,state,user,lang,onSaveNote}) {
+export default function History({matches,players,nav,set,theme,isAdmin,initialPlayerId,initialDateStr,state,user,lang,onSaveNote,filterOpen,onCloseFilter,onFilterCountChange}) {
   const S=makeS(theme);
   const z = theme.zoom || 1.0;
   
@@ -52,6 +101,12 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
   const _setSearch=(v)=>{ setSearch(v); try{sessionStorage.setItem("h_search",v)}catch{} };
   const _setTypeFilter=(v)=>{ setTypeFilter(v); try{sessionStorage.setItem("h_type",v)}catch{} };
   const _setModeFilter=(v)=>{ setModeFilter(v); try{sessionStorage.setItem("h_mode",v)}catch{} };
+
+  // Filter & Search now lives behind a header icon (App.jsx owns the
+  // open/closed boolean) — this reports the active-filter count back up so
+  // the icon can show the same badge the old inline card used to.
+  const activeFilterCount = (search ? 1 : 0) + (playerFilter ? 1 : 0) + (typeFilter !== "all" ? 1 : 0) + (modeFilter !== "all" ? 1 : 0);
+  useEffect(() => { onFilterCountChange?.(activeFilterCount); }, [activeFilterCount]);
 
   // Derive match mode from notes field (set by each match mode at log time)
   function getMatchMode(m) {
@@ -67,6 +122,8 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
   // Action States
   const [collapsedGroups, setCollapsedGroups] = useState({});
   const toggleGroup = (key) => setCollapsedGroups(prev => ({ ...prev, [key]: !prev[key] }));
+  const [openEvents, setOpenEvents] = useState({});
+  const toggleEvent = (key) => setOpenEvents(prev => ({ ...prev, [key]: !prev[key] }));
   const [pendingDelete,setPendingDelete]=useState(null);
   const [editingMatch,setEditingMatch]=useState(null);
 
@@ -74,10 +131,28 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
   const [cursorDate, setCursorDate] = useState(() => initialDateStr ? new Date(initialDateStr) : new Date());
   const [selectedDateStr, setSelectedDateStr] = useState(initialDateStr || null); // 'YYYY-MM-DD'
   const [calendarMode, setCalendarMode] = useState("month"); // "month" | "year"
+  // Which tab is active in the combined Monthly/Daily/Events summary card.
+  // Jumps to "daily" the moment a specific day is selected (most relevant
+  // context for what you just tapped), and back to "monthly" when it's
+  // deselected — same as the old separate cards effectively always showing
+  // Daily front-and-center once a day was picked.
+  const [summaryTab, setSummaryTab] = useState(initialDateStr ? "daily" : "monthly");
 
   useEffect(() => {
     setPlayerFilter(initialPlayerId || "");
   }, [initialPlayerId]);
+
+  // Only jump tabs when the day-selected state itself flips (no day → a
+  // day, or back) — not on every individual day-to-day click. Depending on
+  // selectedDateStr directly reset the tab on every single day tapped,
+  // which yanked you off the Events tab (and shrank the tab bar from 3
+  // buttons to 2) the moment you clicked a different day, even one you
+  // never meant to leave that tab for.
+  const hasSelectedDate = !!selectedDateStr;
+  useEffect(() => {
+    setSummaryTab(hasSelectedDate ? "daily" : "monthly");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasSelectedDate]);
 
   // Deep-link support: jumping here from Match of the Day / Biggest Upset
   // with a specific date should land the calendar on that day, not wherever
@@ -216,7 +291,7 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
       .filter(row => {
         const fullPlayer = players.find(p => p.id === row.pid);
         if (!fullPlayer) return true; // deleted player — still show their historical row
-        return isPlayerActive(fullPlayer, null, state?.inactivityDays || 60, state?.minGamesToShow || 0);
+        return isPlayerActive(fullPlayer, null, state?.inactivityDays || 60, state?.minGamesToShow || 0, state?.rankingsFilterEnabled !== false);
       })
       .sort((a, b) => (b.wins - b.losses) - (a.wins - a.losses) || b.wins - a.wins);
 
@@ -255,6 +330,12 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     });
     return computeSummary(monthMatches);
   }, [baseFiltered, cYear, cMonth]);
+
+  // Event History — groups matches back into the Session/KOTC/Tournament
+  // event they were logged as part of (not just individual games), scoped
+  // to whatever finalViewMatches is currently showing (a specific day, or
+  // the whole month — respects the same filters as everything else here).
+  const eventGroups = useMemo(() => groupMatchesIntoEvents(finalViewMatches, players), [finalViewMatches, players]);
 
   // Calendar Logic
   const daysInMonth = new Date(cYear, cMonth + 1, 0).getDate();
@@ -307,6 +388,43 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     <div style={S.view}>
       {editingMatch&&(
         <MatchEditModal match={editingMatch} players={players} onSave={saveEdit} onClose={()=>setEditingMatch(null)} theme={theme}/>
+      )}
+
+      {/* --- FILTER & SEARCH DRAWER — opened via the 🔍 icon in the header --- */}
+      {filterOpen && (
+        <div style={{background:theme.card, border:`1px solid ${theme.border}`, borderRadius:16*z, padding:`${14*z}px ${12*z}px`, marginBottom:12*z}}>
+          <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10*z}}>
+            <span style={{...S.secTitle, marginBottom:0}}>{t("filter_search_sec")}</span>
+            <button style={{...S.iconBtn, fontSize:14*z}} onClick={onCloseFilter}>✕</button>
+          </div>
+          <input style={{...S.input,marginBottom:10*z}} placeholder={t("search_placeholder")} value={search} onChange={e=>setSearch(e.target.value)}/>
+          <div style={{display:"flex", gap:8*z, marginBottom:10*z}}>
+            <Sel opts={selectOpts} value={playerFilter} onChange={setPlayerFilter} placeholder={t("all_players")} theme={theme}/>
+          </div>
+          {/* Type + Mode dropdowns side by side */}
+          <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:8*z}}>
+            <div>
+              <label style={{...S.label, marginBottom:4*z}}>{t("match_type_label")||"Match Type"}</label>
+              <Sel theme={theme} value={typeFilter} onChange={setTypeFilter} opts={[
+                {value:"all",    label:t("all_types")||"All Types"},
+                {value:"singles",label:t("match_type_singles")||"Singles"},
+                {value:"doubles",label:t("match_type_doubles")||"Doubles"},
+              ]} />
+            </div>
+            <div>
+              <label style={{...S.label, marginBottom:4*z}}>{t("match_mode_label")||"Match Mode"}</label>
+              <Sel theme={theme} value={modeFilter} onChange={setModeFilter} opts={[
+                {value:"all",    label:t("all_modes")||"All Modes"},
+                {value:"custom", label:t("mode_custom")||"Custom"},
+                {value:"session",label:t("mode_session")||"Session"},
+                {value:"kotc",   label:t("mode_kotc")||"King of Court"},
+                {value:"se",     label:t("mode_se")||"Single Elim"},
+                {value:"de",     label:t("mode_de")||"Double Elim"},
+                {value:"rr",     label:t("mode_rr")||"Round Robin"},
+              ]} />
+            </div>
+          </div>
+        </div>
       )}
 
       {/* --- CALENDAR WIDGET --- */}
@@ -379,54 +497,55 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
         )}
       </Sec>
 
-      {/* --- FILTERS --- */}
-      <CollapsibleSec title={t("filter_search_sec")} theme={theme} defaultOpen={false}
-        badge={(() => {
-          const activeCount = (search ? 1 : 0) + (playerFilter ? 1 : 0) + (typeFilter !== "all" ? 1 : 0) + (modeFilter !== "all" ? 1 : 0);
-          return activeCount > 0 ? activeCount : null;
-        })()}>
-        <input style={{...S.input,marginBottom:10*z}} placeholder={t("search_placeholder")} value={search} onChange={e=>setSearch(e.target.value)}/>
-        <div style={{display:"flex", gap:8*z, marginBottom:10*z}}>
-          <Sel opts={selectOpts} value={playerFilter} onChange={setPlayerFilter} placeholder={t("all_players")} theme={theme}/>
-        </div>
-        {/* Type + Mode dropdowns side by side */}
-        <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:8*z}}>
-          <div>
-            <label style={{...S.label, marginBottom:4*z}}>{t("match_type_label")||"Match Type"}</label>
-            <Sel theme={theme} value={typeFilter} onChange={setTypeFilter} opts={[
-              {value:"all",    label:t("all_types")||"All Types"},
-              {value:"singles",label:t("match_type_singles")||"Singles"},
-              {value:"doubles",label:t("match_type_doubles")||"Doubles"},
-            ]} />
-          </div>
-          <div>
-            <label style={{...S.label, marginBottom:4*z}}>{t("match_mode_label")||"Match Mode"}</label>
-            <Sel theme={theme} value={modeFilter} onChange={setModeFilter} opts={[
-              {value:"all",    label:t("all_modes")||"All Modes"},
-              {value:"custom", label:t("mode_custom")||"Custom"},
-              {value:"session",label:t("mode_session")||"Session"},
-              {value:"kotc",   label:t("mode_kotc")||"King of Court"},
-              {value:"se",     label:t("mode_se")||"Single Elim"},
-              {value:"de",     label:t("mode_de")||"Double Elim"},
-              {value:"rr",     label:t("mode_rr")||"Round Robin"},
-            ]} />
-          </div>
-        </div>
-      </CollapsibleSec>
+      {/* --- SUMMARY — Monthly / Daily / Events tabbed into one card instead
+          of three separate stacked ones. Same data, same one tap away. --- */}
+      {(() => {
+        const tabs = [
+          monthlySummary && { id:"monthly", label: `${t("monthly_summary_lbl")||"Monthly"}` },
+          dailySummary && { id:"daily", label: t("daily_summary_lbl")||"Daily" },
+          eventGroups.length > 0 && { id:"events", label: t("event_history_sec")||"Events", count: eventGroups.length },
+        ].filter(Boolean);
+        if (tabs.length === 0) return null;
+        const activeTab = tabs.find(tb => tb.id === summaryTab) ? summaryTab : tabs[0].id;
+        return (
+          <CollapsibleSec title={t("summary_sec_lbl")||"📊 Summary"} theme={theme} defaultOpen={false}>
+            <div style={{display:"flex", gap:4*z, background:theme.bg, border:`1px solid ${theme.border}`, borderRadius:10*z, padding:3*z, marginBottom:12*z}}>
+              {tabs.map(tb => (
+                <button key={tb.id} onClick={() => setSummaryTab(tb.id)} style={{
+                  flex:1, textAlign:"center", padding:`${6*z}px 0`, borderRadius:8*z,
+                  fontSize:11*z, fontWeight:700, cursor:"pointer", border:"none",
+                  background: activeTab === tb.id ? theme.accent+"22" : "transparent",
+                  color: activeTab === tb.id ? theme.accent : theme.sub
+                }}>
+                  {tb.label}{tb.count != null ? ` ${tb.count}` : ""}
+                </button>
+              ))}
+            </div>
 
-      {/* --- MONTHLY SUMMARY --- */}
-      {monthlySummary && (
-        <CollapsibleSec title={`📈 ${t("monthly_summary_lbl") || "Monthly Summary"} — ${monthNames[cMonth]}`} theme={theme} defaultOpen={false}>
-          <SummaryCard summary={monthlySummary} theme={theme} z={z} />
-        </CollapsibleSec>
-      )}
-
-      {/* --- DAILY SUMMARY --- */}
-      {dailySummary && (
-        <CollapsibleSec title={`📊 ${t("daily_summary_lbl") || "Daily Summary"}`} theme={theme}>
-          <SummaryCard summary={dailySummary} theme={theme} z={z} />
-        </CollapsibleSec>
-      )}
+            {activeTab === "monthly" && (
+              <>
+                <div style={{fontSize:11*z, color:theme.sub, marginBottom:10*z}}>{monthNames[cMonth]} {cYear}</div>
+                <SummaryCard summary={monthlySummary} theme={theme} z={z} />
+              </>
+            )}
+            {activeTab === "daily" && dailySummary && (
+              <SummaryCard summary={dailySummary} theme={theme} z={z} />
+            )}
+            {activeTab === "events" && (
+              <>
+                <div style={{fontSize:11*z, color:theme.sub, marginBottom:10*z}}>
+                  {selectedDateStr ? (t("event_history_day_desc")||"Session, KOTC & Tournament summaries this day")
+                                    : (t("event_history_month_desc")||"Session, KOTC & Tournament summaries this month")}
+                </div>
+                {eventGroups.map(g => (
+                  <EventSummaryCard key={g.key} group={g} theme={theme} z={z}
+                    isOpen={!!openEvents[g.key]} onToggle={() => toggleEvent(g.key)} />
+                ))}
+              </>
+            )}
+          </CollapsibleSec>
+        );
+      })()}
 
       {/* --- MATCH RESULTS --- */}
       <CollapsibleSec title={`${selectedDateStr ? t("results_lbl") + " (" + finalViewMatches.length + ")" : t("results_lbl") + " - " + monthNames[cMonth] + " (" + finalViewMatches.length + ")"}`} theme={theme}>

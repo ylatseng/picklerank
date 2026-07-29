@@ -1,9 +1,80 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.95";
-export const APP_UPDATED = "2026-07-06";
+export const APP_VERSION = "2.2.102";
+export const APP_UPDATED = "2026-07-29";
 
 export const RELEASES = [
+    {
+    version: "2.2.102",
+    date: "2026-07-29",
+    title: "New: Icons on Matches/History Headers; History Decluttered — Tabbed Summary, Search Moved to Header",
+    changes: [
+      "✨ NEW: Matches (🏓) and History (📋) header titles now carry an icon, matching their bottom-nav icons. Filter & Search (🔍) and Results (🎮) inside History got icons too.",
+      "✨ IMPROVED: History's Monthly Summary, Daily Summary, and Event History — previously three separate stacked cards — are now tabs inside one 📊 Summary card. Same data, same one tap away, just not three cards deep before you reach the match list.",
+      "✨ IMPROVED: Filter & Search moved out of its own full-width card into a 🔍 icon in the header (same pattern as the ⚡ Quick Log icon) — tap it to drop down the search bar and filters, with a small badge showing how many filters are currently active. History now goes Calendar → Summary → Results instead of Calendar → Filter & Search → Monthly → Daily → Event History → Results.",
+    ]
+    },
+    {
+    version: "2.2.101",
+    date: "2026-07-29",
+    title: "New: Quick Log Toggle Now Reachable from Anywhere",
+    changes: [
+      "✨ NEW: A ⚡ icon now sits in the header on every screen — tap it to flip the Quick Log floating button on/off from wherever you are, no detour to Profile required. Lights up in your accent color when it's on.",
+      "✨ IMPROVED: The Quick Log toggle also got its own standalone card on your Profile page (right under Your Rank), instead of being buried inside the collapsed ⚙️ My Settings section. Both the header icon and the Profile card control the exact same setting.",
+    ]
+    },
+    {
+    version: "2.2.100",
+    date: "2026-07-29",
+    title: "Profile Polish: Rating Records Moved Up, Header Always Shows You, Fully Collapsible",
+    changes: [
+      "✨ IMPROVED: Rating Peak/Low moved into a new 📊 Rating Records card near the top of Profile (right after Your Rank), instead of being buried under the rating history chart further down — the headline numbers people actually want now show up immediately instead of requiring a scroll.",
+      "🐛 FIX: The app header used to switch to show whichever profile you were viewing — so tapping into a teammate's profile from Rankings replaced your own name/rating tier at the top with theirs. It now always shows who's actually logged in; the page content below is what tells you whose profile you're currently looking at.",
+      "✨ NEW: Every section on Profile (overview, rank, rating records, performance radar, point win %, fun stats, badges, rating history, volatility, personal goal, admin tools, recent matches) is now collapsible, matching the rest of the app. The identity card and the first couple of summary cards start open; the rest start collapsed to keep the first screenful focused on the numbers that matter most.",
+    ]
+    },
+    {
+    version: "2.2.99",
+    date: "2026-07-29",
+    title: "New: Profile Tab Replaces Settings in Bottom Nav",
+    changes: [
+      "✨ NEW: Bottom nav's ⚙️ Settings has been replaced with 👤 Profile — tapping it always shows your own profile, whoever's logged in. Linked players now land here automatically the moment they open the app, instead of the group Dashboard.",
+      "✨ NEW: Profile gained a 🏆 Your Rank card (Doubles/Singles rank + rating, computed against the same visible set Rankings itself shows) and a collapsible ⚙️ My Settings panel — name, language/theme/font/size/accent, Quick Log toggle, PIN, and logout — reusing the exact same components Settings.jsx already used for these, so they can never quietly drift apart into two different behaviors.",
+      "✨ NEW: Admin's full Settings screen (Rankings filter, Login Activity, Branding, Backup/Restore, Danger Zone) is now reached via a 🔐 Admin Settings link at the bottom of your own Profile page, rather than its own bottom-nav tab. A pure Admin login with no linked player still lands on Settings directly from the same nav button, since there's no profile to show them instead.",
+    ]
+    },
+    {
+    version: "2.2.98",
+    date: "2026-07-29",
+    title: "New: Rating Peak/Low Records, Admin Activity Tracking, Rankings Filter Kill Switch",
+    changes: [
+      "✨ NEW: Player Profile now shows historical High and Low rating records — with the exact date each one happened — right under the Doubles and Singles rating history charts.",
+      "✨ NEW: Admin can now see which tabs/pages each player has actually visited. Settings → Login Activity rows are now tappable to expand a per-player recent-pages log with timestamps, so Admin can monitor activity beyond just login times.",
+      "✨ IMPROVED: Per-player login/activity history capacity raised from 50 to 200 entries, now that page-view tracking shares the same log and fills it faster.",
+      "✨ NEW: Admin can now fully disable Rankings' inactivity/min-games filtering with one toggle (Settings → Rankings Settings → 'Enable Rankings Filtering'). When off, Rankings shows every player unconditionally — ignoring both the configured thresholds and any per-player show/hide override — without having to remember and reset the individual numbers.",
+    ]
+    },
+    {
+    version: "2.2.97",
+    date: "2026-07-29",
+    title: "Critical Fix: Editing a Match Note Could Scramble Session/KOTC/Tournament Round Order; Note Display Polish",
+    changes: [
+      "🚨 FIX (CRITICAL): Adding or editing a note on any match silently corrupted its logged date, which could scramble the displayed order of Session/King of the Court/Tournament rounds. Root cause: the Edit Match modal always rebuilt a match's date from its date/time input on Save — but that input only has minute precision (no seconds). Session, KOTC, and Tournament rounds are deliberately logged 1 second apart specifically so they sort correctly (e.g. Round 3 shows above Round 1 in History). Saving through that modal for ANY reason — including one that only touched the notes field — silently dropped those seconds, collapsing same-minute rounds into ties that then reordered arbitrarily. Fixed: the date is now only rebuilt when it was actually changed by the user; otherwise the original timestamp (with its seconds) is preserved untouched. Note: matches already re-saved before this fix may have already lost their original ordering — let us know if you'd like help correcting any specific ones.",
+      "✨ IMPROVED: A note added to a match that already has an auto-generated note (e.g. 'King of the Court #1: Match 2 of 3') now shows on its own line below it, instead of being run together on one line with a '—' separator.",
+      "✨ IMPROVED: Private/personal notes (✍️) now display directly beneath the match's regular note, instead of below the row of action icons — the two notes now read together, with their icons aligned to the same left margin.",
+      "🐛 FIX: Line breaks typed into a private note were being silently collapsed onto one line when displayed. They're now preserved.",
+    ]
+    },
+    {
+    version: "2.2.96",
+    date: "2026-07-29",
+    title: "New: Venues & Date/Time for Session/KOTC/Tournament, Collapsible Sections Everywhere, Event History in History Tab",
+    changes: [
+      "✨ NEW: Session, King of the Court, and Tournament now have a 'Date & Venue' section — same layout as Custom Match (Date & Time, Venue, and Notes, all in one collapsible block at the bottom of the screen, right before Log). Previously these three modes had no way to set a venue at all, and always used the exact moment you tapped Log as the match date with no way to correct it.",
+      "✨ NEW: Every major section across Session, King of the Court, and Tournament (player selection, round scores, bracket setup, analysis/summary results) is now collapsible, matching the arrow-toggle style already used throughout the rest of the app.",
+      "✨ NEW: History tab has a new '🏆 Event History' section — collapsible summaries of past Sessions, King of the Court rounds, and Tournaments as a whole event, not just individual games. Each card shows the event's date/venue, a Daily-Summary-style per-player win/loss + rating-change table, and — for King of the Court and Tournament brackets — the King/Champion for that event. Scoped to whatever day or month is currently selected in History.",
+    ]
+    },
     {
     version: "2.2.95",
     date: "2026-07-06",

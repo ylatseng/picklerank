@@ -526,7 +526,9 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
   const [winTo,setWinTo]=useState(11);
   const [winBy,setWinBy]=useState(2);
   const [roundScores, setRoundScores, clearRoundScores] = usePersistentFormState("session:scores", [{t1:"",t2:""},{t1:"",t2:""},{t1:"",t2:""}]);
-  const [notes, setNotes, clearSessionNotes] = usePersistentFormState("session:notes", ""); 
+  const [notes, setNotes, clearSessionNotes] = usePersistentFormState("session:notes", "");
+  const [venue, setVenue, clearVenue] = usePersistentFormState("session:venue", "");
+  const [matchDate, setMatchDate] = useState(() => isoToDatetimeLocal(new Date().toISOString()));
   const [err, setErr] = useState(""), [success, setSuccess] = useState("");
   const [groupName, setGroupName] = useState("");
   const [sessionSummary, setSessionSummary] = useState(null);
@@ -584,7 +586,8 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
     if(new Set(sessionIds).size !== 4) return setErr(t("err_duplicate"));
 
     const matchesToLog = [];
-    const baseTime = Date.now();
+    const parsedDate = matchDate ? new Date(matchDate) : null;
+    const baseTime = parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.getTime() : Date.now();
     const sessionNum = getSessionNum(state.matches, "Session");
     for(let i=0; i<3; i++) {
         const s1 = parseInt(roundScores[i].t1);
@@ -600,7 +603,7 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
         // Stagger timestamps so Round 3 appears on top in reverse-chrono History
         const matchDate = new Date(baseTime + i * 1000).toISOString();
         const roundNote = `${(t("session_round_note")||"Session #{num} Round {round} of 3").replace("{num}", sessionNum).replace("{round}", i+1)}${notes.trim() ? " — " + notes.trim() : ""}`;
-        matchesToLog.push({id:genId(),type:"doubles",date:matchDate,teams:[t1Ids, t2Ids],winnerTeam,games:[{a:s1, b:s2, winner: winnerTeam}],teamNames:{t1:null,t2:null},winTo,winBy,team1Wins:t1w,team2Wins:t2w,venue:null, notes:roundNote, sysNoteKey:"session_round_note", sysNoteVars:{num:sessionNum, round:i+1}, userNote:notes.trim()||null, loggedBy: user?.myPlayerId || "guest"});
+        matchesToLog.push({id:genId(),type:"doubles",date:matchDate,teams:[t1Ids, t2Ids],winnerTeam,games:[{a:s1, b:s2, winner: winnerTeam}],teamNames:{t1:null,t2:null},winTo,winBy,team1Wins:t1w,team2Wins:t2w,venue:venue.trim()||null, notes:roundNote, sysNoteKey:"session_round_note", sysNoteVars:{num:sessionNum, round:i+1}, userNote:notes.trim()||null, loggedBy: user?.myPlayerId || "guest"});
     }
 
     // Compute rich summary (inline card, not a modal)
@@ -611,7 +614,8 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
 
     set(s => ({...s, matches: allMatchesAfter}));
     showUndo?.(matchesToLog.map(m => m.id), t("undo_session")||"Session logged");
-    clearRoundScores(); clearSessionIds(); setChosenSplit(null); clearSessionNotes();
+    clearRoundScores(); clearSessionIds(); setChosenSplit(null); clearSessionNotes(); clearVenue();
+    setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
   }
 
   // Team Suggester: compute balanced pairings when 4 players are selected
@@ -645,7 +649,7 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
 
       {/* ── Inline session summary — replaces the old modal overlay ─── */}
       {sessionSummary && (
-        <Sec title={t("session_summary_title")} theme={theme}>
+        <CollapsibleSec title={t("session_summary_title")} theme={theme}>
           {/* Session streak — how many consecutive sessions these 4 players have played */}
           {(() => {
             const playerSet = new Set(sessionSummary.playerStats.map(p => p.id));
@@ -753,12 +757,12 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
             <button style={{...S.btnSecondary,flex:1,marginTop:0}} onClick={() => shareRecap(sessionSummary)}>{t("session_summary_share")}</button>
             <button style={{...S.btnPrimary,flex:1,marginTop:0}} onClick={() => setSessionSummary(null)}>{t("session_summary_close")}</button>
           </div>
-        </Sec>
+        </CollapsibleSec>
       )}
 
       {/* ── Player setup + score entry — hidden while results are showing ── */}
       {!sessionSummary && (<>
-      <Sec title={t("select_foursome")} theme={theme}>
+      <CollapsibleSec title={t("select_foursome")} theme={theme}>
         {savedGroups.length > 0 && (
           <div style={{marginBottom: 16*z}}>
             <label style={S.label}>{t("load_saved_group")}</label>
@@ -865,10 +869,10 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
             </div>
           </div>
         )}
-      </Sec>
+      </CollapsibleSec>
 
-      {isReady&&(
-        <Sec title={t("rr_matchups")} theme={theme}>
+      {isReady&&(<>
+        <CollapsibleSec title={t("rr_matchups")} theme={theme}>
           {chosenSplit !== null && suggestions[chosenSplit] && (
             <div style={{
               padding:`${8*z}px ${10*z}px`, marginBottom:12*z,
@@ -903,11 +907,6 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
                 </div>
               );
             })}
-            
-            <div>
-              <label style={S.label}>{t("session_notes_sec")||"Session Notes (Optional)"}</label>
-              <input style={S.input} placeholder="e.g. Really hot day, great rallies..." value={notes} onChange={e=>setNotes(e.target.value)}/>
-            </div>
 
             {/* Live preview — shows as scores are entered, before logging */}
             {(() => {
@@ -952,22 +951,32 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
                 </div>
               );
             })()}
-
-            {err && <Err msg={err} theme={theme}/>}
-            <div style={{display:"flex", gap:8*z}}>
-              <button
-                style={{...S.btnSecondary, marginTop:0, flexShrink:0, paddingLeft:16*z, paddingRight:16*z}}
-                onClick={() => {
-                  clearSessionIds(); clearRoundScores(); clearSessionNotes();
-                  setChosenSplit(null); setErr(""); setSuccess("");
-                }}>
-                {t("reset_btn") || "🔄 Reset"}
-              </button>
-              <button style={{...S.btnBig, marginTop:0, flex:1}} onClick={submitSession}>{t("log_match_btn")}</button>
-            </div>
           </div>
-        </Sec>
-      )}
+        </CollapsibleSec>
+
+        <CollapsibleSec title={t("date_venue_sec")||"Date & Venue"} theme={theme} defaultOpen={false}>
+          <label style={S.label}>{t("date_time_lbl")||"Date & Time"}</label>
+          <input style={{...S.input,marginBottom:12*z}} type="datetime-local" value={matchDate} onChange={e=>setMatchDate(e.target.value)}/>
+          <label style={S.label}>{t("venue_opt")||"Venue (optional)"}</label>
+          <input style={{...S.input,marginBottom:12*z}} placeholder="e.g. Riverside Courts, Court 3" value={venue} onChange={e=>setVenue(e.target.value)}/>
+          <label style={S.label}>{t("session_notes_sec")||"Session Notes (Optional)"}</label>
+          <input style={S.input} placeholder="e.g. Really hot day, great rallies..." value={notes} onChange={e=>setNotes(e.target.value)}/>
+        </CollapsibleSec>
+
+        {err && <Err msg={err} theme={theme}/>}
+        <div style={{display:"flex", gap:8*z, marginTop:8*z}}>
+          <button
+            style={{...S.btnSecondary, marginTop:0, flexShrink:0, paddingLeft:16*z, paddingRight:16*z}}
+            onClick={() => {
+              clearSessionIds(); clearRoundScores(); clearSessionNotes(); clearVenue();
+              setChosenSplit(null); setErr(""); setSuccess("");
+              setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
+            }}>
+            {t("reset_btn") || "🔄 Reset"}
+          </button>
+          <button style={{...S.btnBig, marginTop:0, flex:1}} onClick={submitSession}>{t("log_match_btn")}</button>
+        </div>
+      </>)}
       </>)} {/* end !sessionSummary */}
     </div>
   );
@@ -981,7 +990,9 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
   const [winTo,setWinTo]=useState(11);
   const [winBy,setWinBy]=useState(1);
   const [roundScores, setRoundScores, clearKotcScores] = usePersistentFormState("kotc:scores", [{t1:"",t2:""},{t1:"",t2:""},{t1:"",t2:""}]);
-  const [notes, setNotes, clearKotcNotes] = usePersistentFormState("kotc:notes", ""); 
+  const [notes, setNotes, clearKotcNotes] = usePersistentFormState("kotc:notes", "");
+  const [venue, setVenue, clearKotcVenue] = usePersistentFormState("kotc:venue", "");
+  const [matchDate, setMatchDate] = useState(() => isoToDatetimeLocal(new Date().toISOString()));
   const [err, setErr] = useState(""), [success, setSuccess] = useState("");
   // Snapshot of leaderboard and matchups captured at submit time, so the analysis
   // panel can keep rendering after the draft state is cleared.
@@ -1034,7 +1045,8 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
     if(new Set(sessionIds).size !== 4) return setErr(t("err_duplicate"));
 
     const matchesToLog = [];
-    const baseTime = Date.now();
+    const parsedDate = matchDate ? new Date(matchDate) : null;
+    const baseTime = parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.getTime() : Date.now();
     for(let i=0; i<3; i++) {
     const kotcNum = getSessionNum(state.matches, "King of the Court");
         const s1 = parseInt(roundScores[i].t1);
@@ -1054,7 +1066,7 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
           teams: [t1Ids, t2Ids], winnerTeam,
           games: [{a:s1, b:s2, winner: winnerTeam}],
           teamNames: {t1:null, t2:null}, winTo, winBy,
-          team1Wins: t1w, team2Wins: t2w, venue: null,
+          team1Wins: t1w, team2Wins: t2w, venue: venue.trim()||null,
           notes: `${(t("kotc_match_note")||"King of the Court #{num}: Match {round} of 3").replace("{num}", kotcNum).replace("{round}", i+1)}${notes.trim() ? " — " + notes.trim() : ""}`, sysNoteKey: "kotc_match_note", sysNoteVars: { num: kotcNum, round: i+1 }, userNote: notes.trim()||null,
           loggedBy: user?.myPlayerId || "guest"
         });
@@ -1078,6 +1090,8 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
     clearKotcScores();
     clearKotcIds();
     clearKotcNotes();
+    clearKotcVenue();
+    setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
   }
 
   return (
@@ -1094,7 +1108,7 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
       {/* ── KOTC analysis panel — shows after matches are logged ───────────────
           Tells the story of why each player landed where they did. */}
       {kotcAnalysis && (
-        <Sec title={t("kotc_analysis_title")||"👑 King of the Court — Analysis"} theme={theme}>
+        <CollapsibleSec title={t("kotc_analysis_title")||"👑 King of the Court — Analysis"} theme={theme}>
           {/* Leaderboard with explanations */}
           <div style={{display:"flex", flexDirection:"column", gap:8*z, marginBottom:14*z}}>
             {kotcAnalysis.leaderboard.map((entry, rank) => {
@@ -1166,11 +1180,11 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
             style={{...S.btnSecondary, width:"100%", marginTop:0}}>
             {t("kotc_start_another")||"Start Another King of the Court"}
           </button>
-        </Sec>
+        </CollapsibleSec>
       )}
-      
-      {!kotcAnalysis && (
-      <Sec title={t("kotc")} theme={theme}>
+
+      {!kotcAnalysis && (<>
+      <CollapsibleSec title={t("kotc")} theme={theme}>
         <div style={{fontSize:12*z, color:theme.sub, marginBottom:12*z}}>{t("kotc_desc")}</div>
         <div style={{display:"grid", gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)", gap:8*z, marginBottom:16*z}}>
           {[0,1,2,3].map(i=>(
@@ -1209,28 +1223,35 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
               />
               </div>
             ))}
-            
-            <div>
-              <label style={S.label}>{t("event_notes_sec")||"Event Notes (Optional)"}</label>
-              <input style={S.input} placeholder="e.g. Epic comebacks..." value={notes} onChange={e=>setNotes(e.target.value)}/>
-            </div>
-
-            {err && <Err msg={err} theme={theme}/>}
-            <div style={{display:"flex", gap:8*z}}>
-              <button
-                style={{...S.btnSecondary, marginTop:0, flexShrink:0, paddingLeft:16*z, paddingRight:16*z}}
-                onClick={() => {
-                  clearKotcIds(); clearKotcScores(); clearKotcNotes();
-                  setErr(""); setSuccess("");
-                }}>
-                {t("reset_btn") || "🔄 Reset"}
-              </button>
-              <button style={{...S.btnBig, marginTop:0, flex:1}} onClick={submitTournament}>{t("log_match_btn")}</button>
-            </div>
           </div>
         )}
-      </Sec>
-      )} {/* end !kotcAnalysis */}
+      </CollapsibleSec>
+
+      {isReady && (<>
+        <CollapsibleSec title={t("date_venue_sec")||"Date & Venue"} theme={theme} defaultOpen={false}>
+          <label style={S.label}>{t("date_time_lbl")||"Date & Time"}</label>
+          <input style={{...S.input,marginBottom:12*z}} type="datetime-local" value={matchDate} onChange={e=>setMatchDate(e.target.value)}/>
+          <label style={S.label}>{t("venue_opt")||"Venue (optional)"}</label>
+          <input style={{...S.input,marginBottom:12*z}} placeholder="e.g. Riverside Courts, Court 3" value={venue} onChange={e=>setVenue(e.target.value)}/>
+          <label style={S.label}>{t("event_notes_sec")||"Event Notes (Optional)"}</label>
+          <input style={S.input} placeholder="e.g. Epic comebacks..." value={notes} onChange={e=>setNotes(e.target.value)}/>
+        </CollapsibleSec>
+
+        {err && <Err msg={err} theme={theme}/>}
+        <div style={{display:"flex", gap:8*z, marginTop:8*z}}>
+          <button
+            style={{...S.btnSecondary, marginTop:0, flexShrink:0, paddingLeft:16*z, paddingRight:16*z}}
+            onClick={() => {
+              clearKotcIds(); clearKotcScores(); clearKotcNotes(); clearKotcVenue();
+              setErr(""); setSuccess("");
+              setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
+            }}>
+            {t("reset_btn") || "🔄 Reset"}
+          </button>
+          <button style={{...S.btnBig, marginTop:0, flex:1}} onClick={submitTournament}>{t("log_match_btn")}</button>
+        </div>
+      </>)}
+      </>)} {/* end !kotcAnalysis */}
     </div>
   );
 }
@@ -1261,6 +1282,8 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
   const [winTo, setWinTo] = useState(11);
   const [winBy, setWinBy] = useState(2);
   const [notes, setNotes, clearTNotes] = usePersistentFormState("tourney:notes", "");
+  const [venue, setVenue, clearTVenue] = usePersistentFormState("tourney:venue", "");
+  const [matchDate, setMatchDate] = useState(() => isoToDatetimeLocal(new Date().toISOString()));
   const [err, setErr] = useState("");
   const [success, setSuccess] = useState("");
   const [step, setStep] = useState(bracket ? 1 : 0);   // 0 = setup, 1 = play
@@ -1542,7 +1565,8 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
     // Stagger match timestamps so reverse-chronological History naturally
     // shows Final on top, then SF2, then SF1 (later round = newer timestamp).
     // 1-second increments are imperceptible to users but produce correct ordering.
-    const baseTime = Date.now();
+    const parsedDate = matchDate ? new Date(matchDate) : null;
+    const baseTime = parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.getTime() : Date.now();
     const matchesToLog = [];
     const tourneyNum = getSessionNum(state.matches, formatLabel);
     let mNum = 0;
@@ -1559,15 +1583,15 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
                            : round.name === "all" ? `Match ${mNum}`
                            : round.name;
         // Earlier rounds get earlier timestamps so History shows Final on top
-        const matchDate = new Date(baseTime + (mNum * 1000)).toISOString();
+        const matchDateIso = new Date(baseTime + (mNum * 1000)).toISOString();
         matchesToLog.push({
-          id: genId(), type: "doubles", date: matchDate,
+          id: genId(), type: "doubles", date: matchDateIso,
           teams: m.teams, winnerTeam: m.winner,
           games: [{ a, b: b, winner: m.winner }],
           teamNames: { t1: null, t2: null }, winTo, winBy,
           team1Wins: m.winner === 0 ? 1 : 0,
           team2Wins: m.winner === 1 ? 1 : 0,
-          venue: null,
+          venue: venue.trim()||null,
           notes: `${formatLabel} #${tourneyNum}: ${roundDisplay}${notes.trim() ? " — " + notes.trim() : ""}`, sysNoteKey: "tourney_match_note", sysNoteVars: { format: formatLabel, num: tourneyNum, round: roundDisplay }, userNote: notes.trim()||null,
           loggedBy: user?.myPlayerId || "guest",
         });
@@ -1581,7 +1605,8 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
     // Scroll to top so user sees the result
     setTimeout(() => { const mains = document.querySelectorAll("main"); const m = mains[mains.length-1]; if(m) m.scrollTop=0; window.scrollTo({top:0,behavior:"instant"}); }, 80);
     // Reset everything for the next tournament
-    clearFormat(); clearPlayerCount(); clearTIds(); clearBracket(); clearTNotes();
+    clearFormat(); clearPlayerCount(); clearTIds(); clearBracket(); clearTNotes(); clearTVenue();
+    setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
     setStep(0);
     setCollapsed({});
   }
@@ -1602,7 +1627,7 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
       { id: "rr", label: t("format_rr")||"Round Robin",        desc: t("legend_tf_rr_desc")||"Every team plays every other team once. Winner = most wins (ties: point differential)." },
     ];
     return (
-      <Sec title={t("tourney_setup") || "Tournament Setup"} theme={theme}>
+      <CollapsibleSec title={t("tourney_setup") || "Tournament Setup"} theme={theme}>
         {/* Format selector */}
         <div style={{marginBottom:16*z}}>
           <label style={S.label}>{t("tourney_format") || "Format"}</label>
@@ -1690,13 +1715,13 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
               textAlign:"center", padding:`${6*z}px`
             }}
             onClick={() => {
-              clearFormat(); clearPlayerCount(); clearTIds(); clearBracket(); clearTNotes();
+              clearFormat(); clearPlayerCount(); clearTIds(); clearBracket(); clearTNotes(); clearTVenue();
               setErr(""); setSuccess("");
             }}>
             {t("reset_btn") || "🔄 Reset"}
           </button>
         </div>
-      </Sec>
+      </CollapsibleSec>
     );
   }
 
@@ -1864,11 +1889,17 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
             </div>
           )}
 
-          {/* Notes field — show when ready to log */}
+          {/* Date & Venue — show when ready to log */}
           {tournComplete && (
             <div style={{marginTop:14*z}}>
-              <label style={S.label}>{t("notes_lbl") || "Notes"} ({t("optional") || "Optional"})</label>
-              <input style={S.input} placeholder="e.g. Great matches, close finals..." value={notes} onChange={e=>setNotes(e.target.value)}/>
+              <CollapsibleSec title={t("date_venue_sec")||"Date & Venue"} theme={theme} defaultOpen={false}>
+                <label style={S.label}>{t("date_time_lbl")||"Date & Time"}</label>
+                <input style={{...S.input,marginBottom:12*z}} type="datetime-local" value={matchDate} onChange={e=>setMatchDate(e.target.value)}/>
+                <label style={S.label}>{t("venue_opt")||"Venue (optional)"}</label>
+                <input style={{...S.input,marginBottom:12*z}} placeholder="e.g. Riverside Courts, Court 3" value={venue} onChange={e=>setVenue(e.target.value)}/>
+                <label style={S.label}>{t("notes_lbl") || "Notes"} ({t("optional") || "Optional"})</label>
+                <input style={S.input} placeholder="e.g. Great matches, close finals..." value={notes} onChange={e=>setNotes(e.target.value)}/>
+              </CollapsibleSec>
             </div>
           )}
 

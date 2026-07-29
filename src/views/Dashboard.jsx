@@ -57,7 +57,10 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
 
   // Fall back to English plural if the translation key returns raw
   const powTitle = t("pow_sec") === "pow_sec" ? "Players of the Week" : t("pow_sec");
-  const potmTitle = t("potm_sec") === "potm_sec" ? "Players of the Month" : t("potm_sec");
+  // Strip the leading emoji baked into the translated string — it's shown
+  // separately as the section's own (dynamic, for MOTD) leading icon, so
+  // keeping it here as well would render the icon twice.
+  const potmTitle = (t("potm_sec") === "potm_sec" ? "Players of the Month" : t("potm_sec")).replace(/^📅\s*/, "");
 
   return (
     <div style={S.view}>
@@ -111,7 +114,7 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
                 {isUpset ? "🎉" : best && best.tightness > 0.9 ? "😤" : "⚡"}
               </span>
               <span style={{fontSize:11*z, fontWeight:700, color: motdColor, flexShrink:0, textTransform:"uppercase", letterSpacing:"0.5px"}}>
-                {t("motd_sec")}{isUpset ? " 🎉" : best && best.tightness > 0.9 ? " 😤" : ""}
+                {(t("motd_sec")||"").replace(/^⚡\s*/, "")}{isUpset ? " 🎉" : best && best.tightness > 0.9 ? " 😤" : ""}
               </span>
             </div>
             <span style={{fontSize:10*z, color:theme.sub, transform: motdExpanded ? "rotate(180deg)" : "none", transition:"transform 0.2s", flexShrink:0}}>▾</span>
@@ -362,6 +365,7 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
               : (() => {
                   const inactivityDays = state?.inactivityDays || 60;
                   const minGames = state?.minGamesToShow || 0;
+                  const rankingsFilterEnabled = state?.rankingsFilterEnabled !== false;
                   const favoredIds = state?.favoredPlayerIds || [];
                   const visiblePlayers = starredOnly ? players.filter(p => favoredIds.includes(p.id)) : players;
                   if (starredOnly && visiblePlayers.length === 0) {
@@ -373,7 +377,7 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
                     // unfiltered list), not a re-numbered 1..N of just the starred
                     // subset — so "#4" still means the same thing everywhere.
                     const rank = players.findIndex(pp => pp.id === p.id) + 1;
-                    (isPlayerActive(p, format, inactivityDays, minGames) ? activePlayers : inactivePlayers).push({ p, rank });
+                    (isPlayerActive(p, format, inactivityDays, minGames, rankingsFilterEnabled) ? activePlayers : inactivePlayers).push({ p, rank });
                   });
                   return (
                     <>

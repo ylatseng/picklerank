@@ -1,51 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { t, setLang, processImage, blankState, clearLocalCache } from '../engine.js';
-import { Sec, Err, ConfirmInline, Sel, PinManager } from '../components/Shared.jsx';
+import { t, processImage, blankState, performLogout } from '../engine.js';
+import { Sec, Err, ConfirmInline, Sel, PinManager, NameEditor, AppearanceControls, QuickLogToggle } from '../components/Shared.jsx';
 import DebugPanel from '../components/DebugPanel.jsx';
 import { doc, setDoc } from "firebase/firestore";
 import { db } from "../engine";
 import TestDashboard from '../components/TestDashboard.jsx';
-import { makeS, APP_MODES, APP_ACCENTS, APP_FONTS } from '../styles.js';
+import { makeS } from '../styles.js';
 import { APP_VERSION , APP_UPDATED} from '../releases.js';
-
-// ── Proper component for inline name editing (avoids Hook-in-IIFE) ────────────
-function NameEditor({ player, myPlayerId, theme, z, S, setShared, t }) {
-  const [editingName, setEditingName] = useState(false);
-  const [nameVal, setNameVal] = useState(player?.name || "");
-  const saveName = () => {
-    const trimmed = nameVal.trim();
-    if (!trimmed || trimmed === player?.name) { setEditingName(false); return; }
-    setShared(s => ({
-      ...s,
-      players: (s.players||[]).map(p => p.id === myPlayerId ? {...p, name: trimmed} : p)
-    }));
-    setEditingName(false);
-  };
-  return (
-    <div>
-      <div style={{fontSize:12*z, color:theme.sub, marginBottom:10*z}}>{t("link_device_desc")}</div>
-      <div style={{display:"flex", alignItems:"center", gap:8*z, marginBottom:10*z}}>
-        {editingName ? (
-          <>
-            <input value={nameVal} onChange={e=>setNameVal(e.target.value)}
-              onKeyDown={e=>e.key==="Enter"&&saveName()}
-              style={{...S.input, flex:1, margin:0}} autoFocus />
-            <button onClick={saveName} style={{...S.btnPrimary, margin:0, padding:`${6*z}px ${12*z}px`, fontSize:12*z}}>{t("save")||"Save"}</button>
-            <button onClick={()=>setEditingName(false)} style={{...S.btnSecondary, margin:0, padding:`${6*z}px ${10*z}px`, fontSize:12*z}}>✕</button>
-          </>
-        ) : (
-          <>
-            <div style={{flex:1, fontSize:15*z, fontWeight:700, color:theme.text}}>{player?.name || "?"}</div>
-            <button onClick={()=>{ setNameVal(player?.name||""); setEditingName(true); }}
-              style={{...S.btnSecondary, margin:0, padding:`${5*z}px ${10*z}px`, fontSize:11*z}}>
-              ✏️ {t("edit")||"Edit"}
-            </button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
 
 // ── Built-in Test Runner — proper component so useState is valid ──────────────
 function TestRunner({ theme }) {
@@ -145,6 +106,26 @@ function CSec({ title, theme, defaultOpen = true, children }) {
   );
 }
 
+// Friendly labels for the tab/page ids tracked by App.jsx's nav() —
+// used to render each player's recent-pages activity list.
+const VIEW_LABELS = {
+  dashboard: () => t("dashboard") || "Dashboard",
+  log: () => t("log") || "Custom Match",
+  session: () => t("session") || "Session",
+  kotc: () => t("kotc") || "King of Court",
+  tourney: () => t("tournament") || "Tournament",
+  compare: () => t("compare") || "H2H Compare",
+  history: () => t("history_title") || "History",
+  profile: () => t("profile") || "Player Profile",
+  stats: () => t("stats") || "Group Stats",
+  settings: () => t("settings") || "Settings",
+  trash: () => t("trash") || "Trash Can",
+  legends: () => t("legends") || "Legends",
+  changelog: () => t("changelog") || "Changelog",
+  events: () => t("events") || "Events",
+};
+const viewLabel = (id) => VIEW_LABELS[id] ? VIEW_LABELS[id]() : (id || "?");
+
 export default function Settings({state, user, setShared, setUser, nav, theme, matchCount=0, isLargeDataset=false}) {
   const S = makeS(theme);
   const z = theme.zoom || 1.0;
@@ -153,7 +134,8 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
   const [importErr, setImportErr] = useState("");
   const [importOk, setImportOk] = useState(false);
   const [pendingClear, setPendingClear] = useState(false);
-  
+  const [expandedActivity, setExpandedActivity] = useState({});
+
   const [newPass, setNewPass] = useState("");
   const [inactivityDaysDraft, setInactivityDaysDraft] = useState(String(state.inactivityDays ?? 60));
   const [minGamesDraft, setMinGamesDraft] = useState(String(state.minGamesToShow ?? 0));
@@ -227,68 +209,7 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
   React.useEffect(() => { setMinGamesDraft(String(state.minGamesToShow ?? 0)); }, [state.minGamesToShow]);
   const [adminErr, setAdminErr] = useState("");
 
-  // Resolving the correct active settings to display in the dropdowns
-  const pref = (user.myPlayerId && user.preferences) ? user.preferences[user.myPlayerId] : {};
-  const activeLangId = pref?.langId || user.langId || "en";
-  const activeModeId = pref?.modeId || user.modeId || "sky";
-  const activeAccentId = pref?.accentId || user.accentId || "green";
-  const activeFontId = pref?.fontId || user.fontId || "heiti";
-  const activeZoomLevel = pref?.zoomLevel || user.zoomLevel || 1.0;
-
-  // Helper to save setting exclusively to the logged-in user, or to the device if Guest/Admin
-  const updateAppearance = (key, val) => {
-    // Apply language change synchronously so t() calls on the very next render
-    // use the correct language — without this, there's a one-render lag.
-    if (key === 'langId') setLang(val);
-
-    if (user.myPlayerId) {
-      setUser(prev => ({
-        ...prev,
-        preferences: {
-          ...(prev.preferences || {}),
-          [user.myPlayerId]: {
-            ...((prev.preferences || {})[user.myPlayerId] || {}),
-            [key]: val
-          }
-        }
-      }));
-    } else {
-      setUser({ [key]: val });
-    }
-  };
-
-  const handleLogout = () => {
-    // CRITICAL: Wipe per-session draft state so the next user on this device
-    // doesn't see the previous user's half-completed match logs, event drafts,
-    // tournament brackets, or new-player forms.
-    try {
-      const keysToRemove = [];
-      for (let i = 0; i < sessionStorage.length; i++) {
-        const k = sessionStorage.key(i);
-        if (!k) continue;
-        // Match anything our usePersistentFormState hook wrote (namespaced prefixes)
-        if (k.startsWith("logMatch:") || k.startsWith("session:") ||
-            k.startsWith("kotc:") || k.startsWith("tourney:") ||
-            k.startsWith("events:") || k.startsWith("player:") ||
-            k.startsWith("event:")) {
-          keysToRemove.push(k);
-        }
-      }
-      keysToRemove.forEach(k => sessionStorage.removeItem(k));
-    } catch (e) { /* sessionStorage may be unavailable */ }
-
-    // Wipe localStorage cache so next user loads fresh from Firestore
-    clearLocalCache();
-
-    setUser({ 
-      myPlayerId: "", 
-      guestMode: false, 
-      pendingAutoLink: false,
-      verifiedHash: "", 
-      isAdmin: false    
-    });
-    nav("dashboard");
-  };
+  const handleLogout = () => performLogout(setUser, nav);
 
   function exportData(){
     const json = JSON.stringify({players:state.players, matches:state.matches, savedGroups:state.savedGroups, logoText:state.logoText, logoData:state.logoData, adminPass:state.adminPass}, null, 2);
@@ -386,8 +307,8 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
           <NameEditor
             player={state.players?.find(p => p.id === user.myPlayerId)}
             myPlayerId={user.myPlayerId}
-            theme={theme} z={z} S={S}
-            setShared={setShared} t={t}
+            theme={theme}
+            setShared={setShared}
           />
 
           {/* Admin badge — visible when this player has admin rights */}
@@ -477,6 +398,31 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
 
       {user.isAdmin && (
         <CSec title={`🏆 ${t("rankings_settings_sec")||"Rankings Settings"}`} theme={theme}>
+          {(() => {
+            const filterEnabled = state.rankingsFilterEnabled !== false;
+            return (
+              <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:16*z, paddingBottom:16*z, borderBottom:`1px solid ${theme.border}`}}>
+                <div>
+                  <div style={{fontSize:13*z, color:theme.text, fontWeight:600}}>{t("rankings_filter_enabled_lbl")||"Enable Rankings Filtering"}</div>
+                  <div style={{fontSize:11*z, color:theme.sub, marginTop:3*z}}>
+                    {filterEnabled
+                      ? (t("rankings_filter_enabled_desc")||"Inactive/low-game players are hidden per the settings below.")
+                      : (t("rankings_filter_disabled_desc")||"Off — Rankings shows every player, ignoring the settings below and any per-player override.")}
+                  </div>
+                </div>
+                <button onClick={() => setShared({ rankingsFilterEnabled: !filterEnabled })} style={{
+                  width:44*z, height:26*z, borderRadius:13*z, border:"none", cursor:"pointer",
+                  background: filterEnabled ? theme.accent : theme.border,
+                  position:"relative", transition:"background 0.2s", flexShrink:0
+                }}>
+                  <div style={{
+                    position:"absolute", top:3*z, left: filterEnabled ? (44-20)*z : 3*z,
+                    width:20*z, height:20*z, borderRadius:"50%", background:"#fff", transition:"left 0.2s"
+                  }}/>
+                </button>
+              </div>
+            );
+          })()}
           <label style={S.label}>{t("inactivity_days_lbl")||"Hide players inactive for (days)"}</label>
           <div style={{fontSize:11*z, color:theme.sub, marginBottom:8*z}}>
             {t("inactivity_days_desc")||"Players who haven't played in this many days are hidden from Rankings by default. Set a per-player override on their profile to always show or always hide them regardless of this setting."}
@@ -512,93 +458,12 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
       )}
 
       <CSec title={t("appearance_sec")} theme={theme}>
-        <div style={{display:"flex", flexDirection:"column", gap: 14*z}}>
-          
-          <div style={{display:"flex", alignItems:"center", gap:10*z}}>
-            <label style={{...S.label, margin:0, flex:1}}>{t("lang_sec")}</label>
-            <div style={{flex:2}}>
-              <Sel value={activeLangId} onChange={v=>updateAppearance('langId', v)} opts={[
-                { value: "en", label: "English" }, 
-                { value: "zh_tw", label: "繁體中文（台灣）" }, 
-                { value: "zh_hk", label: "繁體中文（香港）" }, 
-                { value: "zh_cn", label: "简体中文" },
-                { value: "ja", label: "日本語" }
-              ]} theme={theme} />
-            </div>
-          </div>
-
-          <div style={{display:"flex", alignItems:"center", gap:10*z}}>
-            <label style={{...S.label, margin:0, flex:1}}>{t("bg_mode_sec")}</label>
-            <div style={{flex:2}}>
-              <Sel value={activeModeId} onChange={v=>updateAppearance('modeId', v)} opts={APP_MODES.map(m=>({value:m.id, label:m.label}))} theme={theme} />
-            </div>
-          </div>
-
-          <div style={{display:"flex", alignItems:"center", gap:10*z}}>
-            <label style={{...S.label, margin:0, flex:1}}>{t("typography_sec")}</label>
-            <div style={{flex:2}}>
-              <Sel value={activeFontId} onChange={v=>updateAppearance('fontId', v)} opts={APP_FONTS.map(f=>({value:f.id, label:f.label}))} theme={theme} />
-            </div>
-          </div>
-
-          <div style={{display:"flex", alignItems:"center", gap:10*z}}>
-            <label style={{...S.label, margin:0, flex:1}}>{t("display_size_sec")}</label>
-            <div style={{flex:2}}>
-              <Sel value={activeZoomLevel} onChange={v=>updateAppearance('zoomLevel', parseFloat(v))} opts={[
-                { value: 0.85, label: t("size_compact") }, 
-                { value: 1.0, label: t("size_standard") }, 
-                { value: 1.15, label: t("size_large") }
-              ]} theme={theme} />
-            </div>
-          </div>
-
-          <div>
-            <label style={{...S.label, marginBottom:8*z}}>{t("accent_style_sec")}</label>
-            <div style={{display:"flex", flexWrap:"wrap", gap:12*z, marginTop: 4*z}}>
-              {APP_ACCENTS.map(a=>{
-                const active = activeAccentId === a.id;
-                return (
-                  <button key={a.id} onClick={()=>updateAppearance('accentId', a.id)} title={a.label}
-                    style={{
-                      width: 28*z, height: 28*z, borderRadius: "50%", background: a.hex, padding: 0, cursor: "pointer",
-                      border: active ? `2px solid ${theme.bg}` : "none", 
-                      outline: active ? `2px solid ${a.hex}` : "none", 
-                      boxShadow: active ? `0 0 8px ${a.hex}66` : "none"
-                    }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-
-        </div>
+        <AppearanceControls user={user} setUser={setUser} theme={theme}/>
       </CSec>
 
       {/* QUICK LOG TOGGLE */}
       <CSec title={`⚡ ${t("quick_log_floater")||"Quick Log Button"}`} theme={theme}>
-        {(() => {
-          const isEnabled = user.myPlayerId ? (pref?.quickLogEnabled ?? true) : (user.quickLogEnabled ?? true);
-          return (
-          <div style={{display:"flex", justifyContent:"space-between", alignItems:"center"}}>
-            <div>
-              <div style={{fontSize:13*z, color:theme.text}}>{t("quick_log_floater")||"Quick Log Button"}</div>
-              <div style={{fontSize:11*z, color:theme.sub, marginTop:3*z}}>
-                {t("ql_floater_desc")||"Show the ⚡ floating button for rapid score entry"}
-              </div>
-            </div>
-            <button onClick={() => updateAppearance("quickLogEnabled", !isEnabled)} style={{
-              width:44*z, height:26*z, borderRadius:13*z, border:"none", cursor:"pointer",
-              background: isEnabled ? theme.accent : theme.border,
-              position:"relative", transition:"background 0.2s", flexShrink:0
-            }}>
-              <div style={{
-                position:"absolute", top:3*z, left: isEnabled ? (44-20)*z : 3*z,
-                width:20*z, height:20*z, borderRadius:"50%", background:"#fff", transition:"left 0.2s"
-              }}/>
-            </button>
-          </div>
-          );
-        })()}
+        <QuickLogToggle user={user} setUser={setUser} theme={theme}/>
       </CSec>
       {user.isAdmin && (
         <CSec title={t("login_activity_sec")||"🔐 Login Activity"} theme={theme}>
@@ -608,7 +473,7 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
               if (!window.confirm(window.confirm ? undefined : t("clear_all_confirm")||"Clear ALL login history?")) return;
               setShared(s => ({
                 ...s,
-                players: (s.players||[]).map(p => ({...p, loginHistory: [], lastLoginAt: null}))
+                players: (s.players||[]).map(p => ({...p, loginHistory: [], lastLoginAt: null, pageViews: []}))
               }));
             }} style={{fontSize:10*z, color:"#e05050", background:"transparent", border:"1px solid #e0505066",
               borderRadius:6*z, padding:`${2*z}px ${8*z}px`, cursor:"pointer"}}>
@@ -631,28 +496,45 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
                         : diffDay < 7 ? `${diffDay}${t("time_day_ago")||"d ago"}`
                         : lastAt.toLocaleDateString([], {month:"short", day:"numeric"});
               const loginCount = p.loginHistory?.length || 1;
+              const pageViews = p.pageViews || [];
+              const isOpen = !!expandedActivity[p.id];
               return (
-                <div key={p.id} style={{
-                  display:"flex", alignItems:"center", gap:8*z,
-                  padding:`${7*z}px 0`, borderBottom:`1px solid ${theme.border}`
-                }}>
-                  <div style={{width:8*z, height:8*z, borderRadius:"50%", flexShrink:0,
-                    background: diff < 300000 ? "#50c878" : diff < 86400000 ? theme.accent : theme.border
-                  }}/>
-                  <div style={{flex:1, fontSize:13*z, fontWeight:600, color:theme.text}}>{p.name}</div>
-                  <div style={{textAlign:"right"}}>
-                    <div style={{fontSize:12*z, color:theme.text, fontWeight:600}}>{ago}</div>
-                    <div style={{fontSize:10*z, color:theme.sub}}>{loginCount} login{loginCount!==1?"s":""}</div>
+                <div key={p.id} style={{borderBottom:`1px solid ${theme.border}`}}>
+                  <div
+                    onClick={() => pageViews.length > 0 && setExpandedActivity(a => ({...a, [p.id]: !a[p.id]}))}
+                    style={{display:"flex", alignItems:"center", gap:8*z, padding:`${7*z}px 0`, cursor: pageViews.length > 0 ? "pointer" : "default"}}>
+                    <div style={{width:8*z, height:8*z, borderRadius:"50%", flexShrink:0,
+                      background: diff < 300000 ? "#50c878" : diff < 86400000 ? theme.accent : theme.border
+                    }}/>
+                    <div style={{flex:1, fontSize:13*z, fontWeight:600, color:theme.text}}>{p.name}</div>
+                    <div style={{textAlign:"right"}}>
+                      <div style={{fontSize:12*z, color:theme.text, fontWeight:600}}>{ago}</div>
+                      <div style={{fontSize:10*z, color:theme.sub}}>
+                        {loginCount} login{loginCount!==1?"s":""}
+                        {pageViews.length > 0 && ` · ${pageViews.length} page${pageViews.length!==1?"s":""} ${isOpen?"▲":"▼"}`}
+                      </div>
+                    </div>
+                    <button onClick={(e) => {
+                      e.stopPropagation();
+                      setShared(s => ({
+                        ...s,
+                        players: (s.players||[]).map(pl => pl.id !== p.id ? pl : {...pl, loginHistory:[], lastLoginAt:null, pageViews:[]})
+                      }));
+                    }} style={{fontSize:10*z, color:theme.sub, background:"transparent", border:`1px solid ${theme.border}`,
+                      borderRadius:6*z, padding:`${2*z}px ${6*z}px`, cursor:"pointer", flexShrink:0}}>
+                      ✕
+                    </button>
                   </div>
-                  <button onClick={() => {
-                    setShared(s => ({
-                      ...s,
-                      players: (s.players||[]).map(pl => pl.id !== p.id ? pl : {...pl, loginHistory:[], lastLoginAt:null})
-                    }));
-                  }} style={{fontSize:10*z, color:theme.sub, background:"transparent", border:`1px solid ${theme.border}`,
-                    borderRadius:6*z, padding:`${2*z}px ${6*z}px`, cursor:"pointer", flexShrink:0}}>
-                    ✕
-                  </button>
+                  {isOpen && pageViews.length > 0 && (
+                    <div style={{padding:`0 0 ${8*z}px ${16*z}px`, display:"flex", flexDirection:"column", gap:3*z}}>
+                      {[...pageViews].reverse().slice(0, 20).map((v, i) => (
+                        <div key={i} style={{display:"flex", justifyContent:"space-between", fontSize:11*z, color:theme.sub}}>
+                          <span>📄 {viewLabel(v.view)}</span>
+                          <span>{new Date(v.at).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"})}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })

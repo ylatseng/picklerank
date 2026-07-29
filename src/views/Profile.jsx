@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { t, fmtDate, ratingColor, ratingLabel, fmtDelta, ratingConfidence, computeVolatility, getPlayerGoal, setPlayerGoal, DEFAULT_RATING } from '../engine.js';
+import { t, fmtDate, ratingColor, ratingLabel, fmtDelta, ratingConfidence, computeVolatility, getRatingExtremes, getPlayerRank, getPlayerGoal, setPlayerGoal, performLogout, DEFAULT_RATING } from '../engine.js';
 import { makeS } from '../styles.js';
-import { 
-  Avatar, Sec, RadarChart, MatchCard, ConfirmInline, 
-  EditBaseRating, SynergyRow, Sparkline, MatchEditModal, Empty 
+import {
+  Avatar, CollapsibleSec, RadarChart, MatchCard, ConfirmInline,
+  EditBaseRating, SynergyRow, Sparkline, MatchEditModal, Empty,
+  NameEditor, AppearanceControls, QuickLogToggle, PinManager
 } from '../components/Shared.jsx';
 
 // ── Personal Goal sub-component ───────────────────────────────────────────────
@@ -27,7 +28,7 @@ function GoalSection({ player: p, user, setUser, theme }) {
   const away = goal ? Math.max(0, goal.targetRating - currentRating).toFixed(3) : null;
 
   return (
-    <Sec title={t("goal_sec")} theme={theme}>
+    <CollapsibleSec title={t("goal_sec")} theme={theme} defaultOpen={false}>
       {goal && (
         <div style={{marginBottom:12*z}}>
           <div style={{display:"flex",justifyContent:"space-between",fontSize:11*z,marginBottom:4*z}}>
@@ -82,17 +83,54 @@ function GoalSection({ player: p, user, setUser, theme }) {
           </div>
         </div>
       )}
-    </Sec>
+    </CollapsibleSec>
   );
 }
 
-export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,user,setUser}) {
+// ── Rating Records — Peak/Low for both formats, surfaced near the top of the
+// page since these are exactly the numbers people want right away, instead
+// of buried under the Sparkline charts further down. ───────────────────────
+function RatingRecordsCard({ doublesHistory, singlesHistory, theme, z }) {
+  const dExt = getRatingExtremes(doublesHistory);
+  const sExt = getRatingExtremes(singlesHistory);
+  const hasD = dExt && doublesHistory && doublesHistory.length >= 2;
+  const hasS = sExt && singlesHistory && singlesHistory.length >= 2;
+  if (!hasD && !hasS) return null;
+  const cells = [];
+  if (hasD) cells.push({ key:"dHigh", label:`${t("overview_doubles")} 🔺 ${t("record_high_lbl")||"Peak"}`, val:dExt.high.rating, date:dExt.high.date, color:"#50c878" });
+  if (hasD) cells.push({ key:"dLow", label:`${t("overview_doubles")} 🔻 ${t("record_low_lbl")||"Low"}`, val:dExt.low.rating, date:dExt.low.date, color:"#e05050" });
+  if (hasS) cells.push({ key:"sHigh", label:`${t("overview_singles")} 🔺 ${t("record_high_lbl")||"Peak"}`, val:sExt.high.rating, date:sExt.high.date, color:"#50c878" });
+  if (hasS) cells.push({ key:"sLow", label:`${t("overview_singles")} 🔻 ${t("record_low_lbl")||"Low"}`, val:sExt.low.rating, date:sExt.low.date, color:"#e05050" });
+  return (
+    <CollapsibleSec title={t("rating_records_sec")||"📊 Rating Records"} theme={theme}>
+      <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:8*z}}>
+        {cells.map(c => (
+          <div key={c.key} style={{background:theme.bg, border:`1px solid ${theme.border}`, borderRadius:8*z, padding:`${7*z}px ${9*z}px`}}>
+            <div style={{fontSize:9*z, color:theme.sub, textTransform:"uppercase", letterSpacing:"0.4px"}}>{c.label}</div>
+            <div style={{fontSize:15*z, fontWeight:800, color:c.color, marginTop:2*z}}>{c.val.toFixed(3)}</div>
+            <div style={{fontSize:9*z, color:theme.sub, marginTop:1*z}}>{fmtDate(c.date)}</div>
+          </div>
+        ))}
+      </div>
+    </CollapsibleSec>
+  );
+}
+
+export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,user,setUser,state}) {
   const S=makeS(theme);
   const z = theme.zoom || 1.0;
   const myMatches=useMemo(()=>[...matches].filter(m=>m.teams?.flat().includes(p.id)).reverse(),[matches,p.id]);
   const getName=id=>players.find(x=>x.id===id)?.name??"?";
   const [editingMatch,setEditingMatch]=useState(null);
   const [pendingDeleteMatch,setPendingDeleteMatch]=useState(null);
+
+  // This view doubles as both "your own Profile tab" and "drill into a
+  // teammate's profile from Rankings/History" — the rank card, personal
+  // settings, and logout below only make sense in the former case.
+  const isOwnProfile = !!user?.myPlayerId && user.myPlayerId === p.id;
+  const rankOpts = { inactivityDays: state?.inactivityDays || 60, minGames: state?.minGamesToShow || 0, filterEnabled: state?.rankingsFilterEnabled !== false };
+  const doublesRank = isOwnProfile ? getPlayerRank(players, p.id, "doubles", rankOpts) : null;
+  const singlesRank = isOwnProfile ? getPlayerRank(players, p.id, "singles", rankOpts) : null;
 
   function delMatch(match){
     // Move to trash (same pattern as History) — never hard-delete directly
@@ -197,7 +235,7 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
         <MatchEditModal match={editingMatch} players={players} onSave={saveEditMatch} onClose={()=>setEditingMatch(null)} theme={theme}/>
       )}
 
-      <Sec title="" theme={theme}>
+      <CollapsibleSec title={t("profile_card_lbl")||"Profile"} theme={theme}>
         <div style={{display:"flex",alignItems:"center",gap:14*z,marginBottom:16*z}}>
           <Avatar name={p.name} url={p.avatar} size={60}/>
           <div style={{flex:1}}>
@@ -252,15 +290,47 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
             </div>
           ))}
         </div>
-      </Sec>
+      </CollapsibleSec>
 
-      <Sec title={t("performance_profile")} theme={theme}>
+      {/* ── YOUR RANK — only meaningful on your own profile ──────────────── */}
+      {isOwnProfile && (
+        <CollapsibleSec title={t("your_rank_sec")||"🏆 Your Rank"} theme={theme}>
+          <div style={{display:"flex", gap:8*z}}>
+            {[
+              { rank: doublesRank, label: t("overview_doubles"), rating: p.ratingDoubles, played: p.doublesPlayed },
+              { rank: singlesRank, label: t("overview_singles"), rating: p.ratingSingles, played: p.singlesPlayed },
+            ].map(r => (
+              <div key={r.label} style={{flex:1, background:theme.bg, border:`1px solid ${theme.border}`, borderRadius:10*z, padding:`${9*z}px ${8*z}px`, textAlign:"center"}}>
+                <div style={{fontSize:19*z, fontWeight:800, color:"#f0c040", fontVariantNumeric:"tabular-nums"}}>
+                  {(r.played||0) === 0 ? "—" : r.rank ? `#${r.rank}` : (t("rank_hidden")||"Hidden")}
+                </div>
+                <div style={{fontSize:9*z, color:theme.sub, textTransform:"uppercase", letterSpacing:"0.4px", marginTop:2*z}}>{r.label}</div>
+                <div style={{fontSize:10*z, color:theme.accent, fontWeight:700, marginTop:1*z}}>{(r.rating||3).toFixed(3)}</div>
+              </div>
+            ))}
+          </div>
+        </CollapsibleSec>
+      )}
+
+      {/* ── QUICK LOG TOGGLE — pulled out of the collapsed My Settings card
+          below so it doesn't require digging to find. Also reachable via
+          the ⚡ icon in the header on every screen — same toggle either way. ── */}
+      {isOwnProfile && (
+        <CollapsibleSec title={t("quick_log_floater")||"⚡ Quick Log Button"} theme={theme}>
+          <QuickLogToggle user={user} setUser={setUser} theme={theme}/>
+        </CollapsibleSec>
+      )}
+
+      {/* ── RATING RECORDS — Peak/Low, moved up near the top ──────────────── */}
+      <RatingRecordsCard doublesHistory={p.ratingHistoryDoubles} singlesHistory={p.ratingHistorySingles} theme={theme} z={z}/>
+
+      <CollapsibleSec title={t("performance_profile")} theme={theme} defaultOpen={false}>
          <RadarChart player={p} theme={theme} />
-      </Sec>
+      </CollapsibleSec>
 
       {/* POINT WIN % BREAKDOWN */}
       {(p.ptWinPct !== null) && (
-      <Sec title={t("pt_win_pct_sec") || "🎯 Point Win %"} theme={theme}>
+      <CollapsibleSec title={t("pt_win_pct_sec") || "🎯 Point Win %"} theme={theme} defaultOpen={false}>
         <div style={{fontSize:11*z, color:theme.sub, marginBottom:10*z}}>{t("pt_win_pct_desc") || "Points won vs total points played. 50% = perfectly even; elite players typically hold 54–58%."}</div>
         {[
           { label: t("overview_total_matches") || "Overall", pct: p.ptWinPct, played: gamesPlayed },
@@ -279,11 +349,11 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
             </div>
           </div>
         ))}
-      </Sec>
+      </CollapsibleSec>
       )}
 
       {/* FUN STATS SECTION */}
-      <Sec title={t("fun_stats_sec")} theme={theme}>
+      <CollapsibleSec title={t("fun_stats_sec")} theme={theme} defaultOpen={false}>
         {!funStats.bestPartner && !funStats.nemesis && !funStats.pigeon ? (
            <div style={{fontSize:12*z, color:theme.sub, textAlign:"center", padding:"10px 0"}}>
              {t("unlock_fun_stats")} <br/><span style={{fontSize: 10*z}}>{t("requires_min_games")}</span>
@@ -295,9 +365,9 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
              {funStats.pigeon && <SynergyRow icon="🐦" title={t("pigeon") || "Pigeon"} pid={funStats.pigeon.pid} pct={funStats.pigeon.pct} color="#40a0e0" theme={theme} getName={getName} record={funStats.pigeon.record} />}
            </div>
         )}
-      </Sec>
+      </CollapsibleSec>
 
-      <Sec title={t("badges_sec")} theme={theme}>
+      <CollapsibleSec title={t("badges_sec")} theme={theme} defaultOpen={false}>
         <div style={{display:"flex", gap:8*z, flexWrap:"wrap"}}>
           {ALL_BADGES.map(b => (
             <div key={b.label} className={b.earned ? "badge-earned" : "badge-locked"} style={{display:"flex", flexDirection:"column", alignItems:"flex-start", gap:2*z, background:theme.bg, border:`1px solid ${theme.border}`, padding:`${6*z}px ${8*z}px`, borderRadius:8*z, flex:"1 1 45%"}}>
@@ -309,14 +379,14 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
             </div>
           ))}
         </div>
-      </Sec>
+      </CollapsibleSec>
 
-      <Sec title={`${t("rating_history_sec")} (${t("overview_doubles")})`} theme={theme}>
+      <CollapsibleSec title={`${t("rating_history_sec")} (${t("overview_doubles")})`} theme={theme} defaultOpen={false}>
         <Sparkline history={p.ratingHistoryDoubles} width={320} height={60} theme={theme}/>
-      </Sec>
-      <Sec title={`${t("rating_history_sec")} (${t("overview_singles")})`} theme={theme}>
+      </CollapsibleSec>
+      <CollapsibleSec title={`${t("rating_history_sec")} (${t("overview_singles")})`} theme={theme} defaultOpen={false}>
         <Sparkline history={p.ratingHistorySingles} width={320} height={60} theme={theme}/>
-      </Sec>
+      </CollapsibleSec>
 
       {/* ── RATING VOLATILITY ──────────────────────────────────────────── */}
       {(() => {
@@ -337,17 +407,32 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
           </div>
         );
         return (
-          <Sec title={t("volatility_sec")} theme={theme}>
+          <CollapsibleSec title={t("volatility_sec")} theme={theme} defaultOpen={false}>
             <div style={{fontSize:11*z,color:theme.sub,marginBottom:10*z}}>{t("volatility_desc")}</div>
             <VolBar vol={dVol} label={t("overview_doubles")} />
             <VolBar vol={sVol} label={t("overview_singles")} />
-          </Sec>
+          </CollapsibleSec>
         );
       })()}
 
       {/* ── PERSONAL GOAL ──────────────────────────────────────────────── */}
       {(isAdmin || user?.myPlayerId === p.id) && (
         <GoalSection player={p} user={user} setUser={setUser} theme={theme} />
+      )}
+
+      {/* ── MY SETTINGS — personal preferences, only on your own profile.
+          Reuses the exact same components Settings.jsx uses for these, so
+          changing your language/theme/PIN here and there can never drift. ── */}
+      {isOwnProfile && (
+        <CollapsibleSec title={t("my_settings_sec")||"⚙️ My Settings"} theme={theme} defaultOpen={false}>
+          <NameEditor player={p} myPlayerId={user.myPlayerId} theme={theme} setShared={set}/>
+          <div style={{borderTop:`1px solid ${theme.border}`, margin:`${14*z}px 0`}}/>
+          <AppearanceControls user={user} setUser={setUser} theme={theme}/>
+          <div style={{borderTop:`1px solid ${theme.border}`, margin:`${14*z}px 0`}}/>
+          <PinManager player={p} hasPIN={!!p.pin} theme={theme} onSave={(newPin) => {
+            set(s => ({ ...s, players: (s.players||[]).map(pl => pl.id === p.id ? { ...pl, pin: newPin || null } : pl) }));
+          }}/>
+        </CollapsibleSec>
       )}
 
       {/* Starting ratings — admin only. Regular users cannot alter their own ratings
@@ -358,7 +443,7 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
 
       {/* Admin Role Grant — only the global admin can promote/demote players */}
       {isAdmin && (
-        <Sec title={t("admin_role_title")||"🔑 Admin Role"} theme={theme}>
+        <CollapsibleSec title={t("admin_role_title")||"🔑 Admin Role"} theme={theme} defaultOpen={false}>
           <div style={{fontSize:12*z, color:theme.sub, marginBottom:12*z}}>
             {t("admin_role_desc")||"When enabled, this player will receive full admin access automatically after verifying their PIN."}
           </div>
@@ -385,10 +470,10 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
               {p.isAdminPlayer ? (t("revoke_admin")||"Revoke Admin") : (t("grant_admin")||"Grant Admin")}
             </button>
           </div>
-        </Sec>
+        </CollapsibleSec>
       )}
 
-      <Sec title={`${t("recent_matches")} (${Math.min(myMatches.length, 5)} of ${myMatches.length})`} theme={theme}>
+      <CollapsibleSec title={`${t("recent_matches")} (${Math.min(myMatches.length, 5)} of ${myMatches.length})`} theme={theme} defaultOpen={false}>
         {myMatches.slice(0,5).map(m => {
           // Regular users can edit matches they played in, but ONLY admin can delete
           const isParticipant = user?.myPlayerId && m.teams?.flat()?.includes(user?.myPlayerId);
@@ -419,7 +504,28 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
             {t("view_all_matches_link").replace("{n}", myMatches.length) || `View all ${myMatches.length} matches in History →`}
           </button>
         )}
-      </Sec>
+      </CollapsibleSec>
+
+      {/* ── ADMIN SETTINGS + LOGOUT — page-ending actions, own profile only.
+          Settings is no longer a bottom-nav tab; this is now the only way a
+          linked Admin reaches Rankings Settings, Login Activity, Branding,
+          Backup/Restore, and the Danger Zone. ── */}
+      {isOwnProfile && isAdmin && (
+        <div onClick={() => nav("settings")} style={{
+          display:"flex", alignItems:"center", justifyContent:"space-between", cursor:"pointer",
+          background:"#e0505011", border:"1px solid #e0505044", borderRadius:12*z,
+          padding:`${12*z}px ${14*z}px`, marginBottom:10*z
+        }}>
+          <span style={{fontSize:13*z, fontWeight:700, color:"#e08080"}}>🔐 {t("admin_settings_link")||"Admin Settings"}</span>
+          <span style={{color:"#e08080"}}>→</span>
+        </div>
+      )}
+      {isOwnProfile && (
+        <button style={{...S.btnSecondary, width:"100%", marginTop:0, borderColor:"#e05050", color:"#e05050"}}
+          onClick={() => performLogout(setUser, nav)}>
+          {t("logout_btn")}
+        </button>
+      )}
     </div>
   );
 }

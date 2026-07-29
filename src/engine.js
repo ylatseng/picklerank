@@ -179,7 +179,10 @@ export function getStarKey(user) {
   return user?.isAdmin ? '__admin__' : (user?.myPlayerId || '__guest__');
 }
 
-export function isPlayerActive(p, format, inactivityDays = 60, minGames = 0) {
+export function isPlayerActive(p, format, inactivityDays = 60, minGames = 0, filterEnabled = true) {
+  // Admin kill switch — when off, Rankings shows every player unconditionally,
+  // ignoring both the configured thresholds and any per-player override.
+  if (!filterEnabled) return true;
   if (p.rankingsOverride === "show") return true;
   if (p.rankingsOverride === "hide") return false;
 
@@ -190,6 +193,37 @@ export function isPlayerActive(p, format, inactivityDays = 60, minGames = 0) {
   if (!lastDate) return true;
   const daysSince = (Date.now() - new Date(lastDate).getTime()) / 86400000;
   return daysSince <= inactivityDays;
+}
+
+// Ranking sort: zero-game players sink to the bottom (rather than being
+// excluded), then by rating (descending), then by games played as a
+// tiebreaker. Single source of truth for Dashboard's leaderboard AND
+// per-player rank lookups below — previously this comparator lived only
+// inline in App.jsx's leaderboard useMemo, which meant computing "your rank"
+// anywhere else would have needed its own copy that could silently drift.
+export function sortLeaderboard(players, format) {
+  return [...(players || [])].sort((a, b) => {
+    const gamesA = format === "singles" ? (a.singlesPlayed || 0) : (a.doublesPlayed || 0);
+    const gamesB = format === "singles" ? (b.singlesPlayed || 0) : (b.doublesPlayed || 0);
+    if (gamesA === 0 && gamesB > 0) return 1;
+    if (gamesB === 0 && gamesA > 0) return -1;
+    const rateA = format === "singles" ? (a.ratingSingles || 3) : (a.ratingDoubles || 3);
+    const rateB = format === "singles" ? (b.ratingSingles || 3) : (b.ratingDoubles || 3);
+    if (rateA !== rateB) return rateB - rateA;
+    return (b.gamesPlayed || 0) - (a.gamesPlayed || 0);
+  });
+}
+
+// A player's 1-based rank within the same visible set Rankings itself shows
+// (respects the inactivity/min-games filter and its admin kill switch) — so
+// "#3" on Profile always matches what they'd see by scrolling to Rankings.
+// Returns null if the player themselves is filtered out (e.g. inactive).
+export function getPlayerRank(players, playerId, format, opts = {}) {
+  const { inactivityDays = 60, minGames = 0, filterEnabled = true } = opts;
+  const visible = (players || []).filter(p => isPlayerActive(p, format, inactivityDays, minGames, filterEnabled));
+  const sorted = sortLeaderboard(visible, format);
+  const idx = sorted.findIndex(p => p.id === playerId);
+  return idx === -1 ? null : idx + 1;
 }
 
 // WIN_TO_OPTIONS: the standard point targets used in real pickleball play.
@@ -991,6 +1025,54 @@ export function clearLocalCache() {
   console.log("Local cache cleared for user logout.");
 }
 
+// Shared logout flow — was previously local to Settings.jsx, now also used
+// from Profile.jsx's own logout button. Wipes per-session drafts so the next
+// person on this device never sees a half-finished match log, event, or
+// tournament bracket left behind by whoever was logged in before them.
+export function performLogout(setUser, nav) {
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (!k) continue;
+      if (k.startsWith("logMatch:") || k.startsWith("session:") ||
+          k.startsWith("kotc:") || k.startsWith("tourney:") ||
+          k.startsWith("events:") || k.startsWith("player:") ||
+          k.startsWith("event:")) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach(k => sessionStorage.removeItem(k));
+  } catch (e) { /* sessionStorage may be unavailable */ }
+
+  clearLocalCache();
+  setUser({ myPlayerId: "", guestMode: false, pendingAutoLink: false, verifiedHash: "", isAdmin: false });
+  nav("dashboard");
+}
+
+// Quick Log floater on/off — single source of truth for both the read and
+// the write side, used by the header icon, the Profile settings card, and
+// App.jsx's own render-the-floater check. Previously each of these computed
+// the enabled/disabled value with its own copy of this same fallback chain.
+export function getQuickLogEnabled(user) {
+  const pref = (user?.myPlayerId && user.preferences) ? user.preferences[user.myPlayerId] : {};
+  return user?.myPlayerId ? (pref?.quickLogEnabled ?? true) : (user?.quickLogEnabled ?? true);
+}
+export function toggleQuickLogEnabled(user, setUser) {
+  const isEnabled = getQuickLogEnabled(user);
+  if (user.myPlayerId) {
+    setUser(prev => ({
+      ...prev,
+      preferences: {
+        ...(prev.preferences || {}),
+        [user.myPlayerId]: { ...((prev.preferences || {})[user.myPlayerId] || {}), quickLogEnabled: !isEnabled }
+      }
+    }));
+  } else {
+    setUser({ quickLogEnabled: !isEnabled });
+  }
+}
+
 // ─── Feature: Balanced Team Suggester ─────────────────────────────────────────
 // Given 4 player IDs + a rating map, returns all 3 possible pairings sorted
 // by fairness (smallest avg-rating gap = most balanced first).
@@ -1098,6 +1180,99 @@ export function computeSessionSummary(sessionMatches, preMatchPlayers, postMatch
   });
 
   return { playerStats, mvp, mostImproved, totalPts, matchSummaries };
+}
+
+// ─── Feature: Event History ────────────────────────────────────────────────
+// Groups individually-logged matches back into the "event" they came from —
+// a Session, King of the Court, or Tournament (SE/DE/RR) — using the notes
+// prefix + "#N" number that each mode stamps onto its matches at log time
+// (see session_round_note / kotc_match_note / tourney_match_note above).
+// getSessionNum() scopes N to a single calendar day, so the day is part of
+// the grouping key too, or two different events on different days would
+// collide under the same "#1".
+const EVENT_MODE_DEFS = [
+  { mode: "session", prefix: "Session",              icon: "🔄" },
+  { mode: "kotc",    prefix: "King of the Court",     icon: "👑" },
+  { mode: "se",      prefix: "Single Elimination",    icon: "🏆" },
+  { mode: "de",      prefix: "Double Elimination",    icon: "🏆" },
+  { mode: "rr",      prefix: "Round Robin",           icon: "🏆" },
+];
+
+export function groupMatchesIntoEvents(matches, players) {
+  const getName = id => players.find(p => p.id === id)?.name ?? "Deleted User";
+  const raw = new Map();
+  (matches || []).forEach(m => {
+    if (!m.notes) return;
+    const def = EVENT_MODE_DEFS.find(d => m.notes.startsWith(d.prefix));
+    if (!def) return;
+    const numMatch = m.notes.match(/#(\d+)/);
+    const num = numMatch ? numMatch[1] : "1";
+    const dayStr = toYYYYMMDD(new Date(m.date));
+    const key = `${def.mode}|${dayStr}|${num}`;
+    if (!raw.has(key)) raw.set(key, { key, mode: def.mode, def, num, dayStr, matches: [] });
+    raw.get(key).matches.push(m);
+  });
+
+  return Array.from(raw.values()).map(g => {
+    const sortedMatches = [...g.matches].sort((a, b) => new Date(a.date) - new Date(b.date));
+
+    // Per-player W/L, net rating delta, and point differential across the event
+    const record = {};
+    const touch = id => (record[id] = record[id] || { wins: 0, losses: 0, ratingDelta: 0, pointsFor: 0, pointsAgainst: 0 });
+    sortedMatches.forEach(m => {
+      if (m.winnerTeam == null || !m.teams) return;
+      const loseIdx = m.winnerTeam === 0 ? 1 : 0;
+      (m.teams[m.winnerTeam] || []).forEach(pid => { if (pid) touch(pid).wins++; });
+      (m.teams[loseIdx] || []).forEach(pid => { if (pid) touch(pid).losses++; });
+      Object.entries(m.ratingDeltas || {}).forEach(([pid, d]) => { touch(pid).ratingDelta += d; });
+      (m.games || []).forEach(gm => {
+        (m.teams[0] || []).forEach(pid => { if (pid) { touch(pid).pointsFor += gm.a || 0; touch(pid).pointsAgainst += gm.b || 0; } });
+        (m.teams[1] || []).forEach(pid => { if (pid) { touch(pid).pointsFor += gm.b || 0; touch(pid).pointsAgainst += gm.a || 0; } });
+      });
+    });
+    const playerRows = Object.entries(record)
+      .map(([pid, rec]) => ({ pid, name: getName(pid), ...rec, diff: rec.pointsFor - rec.pointsAgainst }))
+      .sort((a, b) => (b.wins - b.losses) - (a.wins - a.losses) || b.wins - a.wins || b.diff - a.diff);
+
+    const totalGames = sortedMatches.reduce((s, m) => s + (m.games?.length || 0), 0);
+    const venue = sortedMatches.find(m => m.venue)?.venue || null;
+    const date = sortedMatches[sortedMatches.length - 1]?.date;
+
+    // Champion / King resolution — differs per mode
+    let champion = null;
+    if (g.mode === "kotc") {
+      if (playerRows.length) champion = { ids: [playerRows[0].pid], label: playerRows[0].name };
+    } else if (g.mode === "se" || g.mode === "de") {
+      const finalRoundName = g.mode === "se" ? "Final" : "Grand Final";
+      const finalMatch = sortedMatches.find(m =>
+        m.sysNoteVars?.round === finalRoundName || new RegExp(`:\\s*${finalRoundName}$`).test(m.notes || "")
+      );
+      if (finalMatch && finalMatch.winnerTeam != null) {
+        const winIds = finalMatch.teams[finalMatch.winnerTeam] || [];
+        champion = { ids: winIds, label: winIds.map(getName).join(" & ") };
+      }
+    } else if (g.mode === "rr") {
+      const teamTally = {};
+      sortedMatches.forEach(m => {
+        if (m.winnerTeam == null || !m.teams) return;
+        const t1key = [...(m.teams[0] || [])].sort().join("|");
+        const t2key = [...(m.teams[1] || [])].sort().join("|");
+        teamTally[t1key] = teamTally[t1key] || { ids: m.teams[0], wins: 0, diff: 0 };
+        teamTally[t2key] = teamTally[t2key] || { ids: m.teams[1], wins: 0, diff: 0 };
+        const a = (m.games || []).reduce((s, gm) => s + (gm.a || 0), 0);
+        const b = (m.games || []).reduce((s, gm) => s + (gm.b || 0), 0);
+        if (m.winnerTeam === 0) { teamTally[t1key].wins++; teamTally[t1key].diff += (a - b); teamTally[t2key].diff += (b - a); }
+        else { teamTally[t2key].wins++; teamTally[t2key].diff += (b - a); teamTally[t1key].diff += (a - b); }
+      });
+      const sortedTeams = Object.values(teamTally).sort((x, y) => y.wins - x.wins || y.diff - x.diff);
+      if (sortedTeams.length) champion = { ids: sortedTeams[0].ids, label: sortedTeams[0].ids.map(getName).join(" & ") };
+    }
+
+    return {
+      key: g.key, mode: g.mode, num: g.num, dayStr: g.dayStr, date, icon: g.def.icon,
+      matches: sortedMatches, playerRows, totalMatches: sortedMatches.length, totalGames, venue, champion,
+    };
+  }).sort((a, b) => new Date(b.date) - new Date(a.date));
 }
 
 // ─── Feature: Match of the Day ────────────────────────────────────────────────
@@ -1281,6 +1456,20 @@ export function computeVolatility(ratingHistory = []) {
   const mean = deltas.reduce((s, d) => s + d, 0) / deltas.length;
   const variance = deltas.reduce((s, d) => s + (d - mean) ** 2, 0) / deltas.length;
   return Math.sqrt(variance);
+}
+
+// ─── Feature: Rating Peak / Low ───────────────────────────────────────────────
+// Given a player's rating history ([{rating, date}, ...], chronological,
+// including the starting entry), finds the all-time high and low points —
+// shown on Profile as historical records alongside the current rating.
+export function getRatingExtremes(ratingHistory = []) {
+  if (!ratingHistory || ratingHistory.length === 0) return null;
+  let high = ratingHistory[0], low = ratingHistory[0];
+  for (const h of ratingHistory) {
+    if (h.rating > high.rating) high = h;
+    if (h.rating < low.rating) low = h;
+  }
+  return { high, low };
 }
 
 // ─── Feature: Rematch Detector ────────────────────────────────────────────────

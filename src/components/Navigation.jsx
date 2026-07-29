@@ -2,17 +2,23 @@ import React from 'react';
 import { t, ratingLabel } from '../engine.js';
 import { makeS } from '../styles.js';
 
-export function Header({activeView,nav,profilePlayer,theme,isAdmin}) {
+export function Header({activeView,nav,profilePlayer,myPlayer,theme,isAdmin,isOwnProfileView,quickLogEnabled,onToggleQuickLog,historyFilterOpen,historyFilterCount,onToggleHistoryFilter}) {
   const S = makeS(theme);
   const z = theme.zoom || 1.0;
-  
+
   let title = t(activeView) || t("dashboard");
   let sub = t(activeView + "_sub") || t("dashboard_sub");
-  
+
   // Custom headers for specific views
   if (activeView === "profile") {
-    title = profilePlayer?.name ?? t("profile");
-    sub = t(ratingLabel(profilePlayer?.ratingDoubles ?? 3));
+    // The header is an identity badge for whoever's logged in, not a page
+    // title — it stays "you" even while you're looking at a teammate's
+    // profile (the page body below is what shows whose profile that is).
+    // Falls back to whichever profile is being viewed only when there's no
+    // logged-in player at all (e.g. a pure Admin browsing the roster).
+    const badgePlayer = myPlayer ?? profilePlayer;
+    title = badgePlayer?.name ?? t("profile");
+    sub = t(ratingLabel(badgePlayer?.ratingDoubles ?? 3));
   } else if (activeView === "trash") {
     title = "🗑️ " + t("trash");
     sub = t("trash_sub");
@@ -23,17 +29,20 @@ export function Header({activeView,nav,profilePlayer,theme,isAdmin}) {
     title = "📜 " + t("changelog");
     sub = t("changelog_sub");
   } else if (activeView === "log" || activeView === "session" || activeView === "compare" || activeView === "kotc" || activeView === "tourney") {
-    title = t("matches_tab");
+    title = "🏓 " + t("matches_tab");
     sub = t("log_sub");
   } else if (activeView === "events") {
     title = "📅 " + t("events");
     sub = t("events_sub");
-  } 
+  } else if (activeView === "history") {
+    title = "📋 " + t("history");
+    sub = t("history_sub");
+  }
   
   return (
     <header style={S.header}>
       <div style={S.headerInner}>
-        {activeView!=="dashboard"
+        {(activeView!=="dashboard" && !isOwnProfileView)
           ? <button style={S.backBtn} onClick={()=>nav(-1)}>‹</button>
           : theme.logoData ? (
               <img src={theme.logoData} style={{width: 36*z, height: 36*z, borderRadius: 8*z, objectFit:"cover"}} alt="App Logo" />
@@ -52,6 +61,41 @@ export function Header({activeView,nav,profilePlayer,theme,isAdmin}) {
         
         {/* Contextual Header Buttons */}
         <div style={{display: "flex", gap: 4*z}}>
+          {/* Quick Log floater toggle — visible on every screen (not just
+              Dashboard) so it's reachable mid-session without a detour to
+              Profile. Lit up in the accent color when the floater is on. */}
+          {onToggleQuickLog && (
+            <button
+              style={{...S.iconBtn, borderRadius: 6*z,
+                background: quickLogEnabled ? theme.accent+"22" : "transparent",
+                color: quickLogEnabled ? theme.accent : undefined}}
+              onClick={onToggleQuickLog}
+              title={t("quick_log_floater")||"Quick Log Button"}>
+              ⚡
+            </button>
+          )}
+          {/* Filter & Search — moved out of its own full-width card into a
+              header icon, same pattern as Quick Log above. Opens a drawer
+              at the top of History's own content. Badge shows how many
+              filters are currently active. */}
+          {activeView==="history" && onToggleHistoryFilter && (
+            <button
+              style={{...S.iconBtn, position:"relative", borderRadius: 6*z,
+                background: historyFilterOpen ? theme.accent+"22" : "transparent",
+                color: historyFilterOpen ? theme.accent : undefined}}
+              onClick={onToggleHistoryFilter}
+              title={t("filter_search_sec")||"Filter & Search"}>
+              🔍
+              {historyFilterCount > 0 && (
+                <span style={{
+                  position:"absolute", top:0, right:0, fontSize:8*z, fontWeight:800,
+                  background:theme.accent, color: theme.invert ? "#fff" : "#0d1a10",
+                  borderRadius:"50%", minWidth:12*z, height:12*z, lineHeight:`${12*z}px`,
+                  textAlign:"center", padding:"0 2px"
+                }}>{historyFilterCount}</span>
+              )}
+            </button>
+          )}
           {activeView==="history" && isAdmin && <button style={S.iconBtn} onClick={()=>nav("trash")} title="Trash">🗑️</button>}
           {activeView==="events"  && isAdmin && <button style={S.iconBtn} onClick={()=>nav("trash")} title="Trash">🗑️</button>}
           {activeView==="dashboard" && (
@@ -66,23 +110,32 @@ export function Header({activeView,nav,profilePlayer,theme,isAdmin}) {
   );
 }
 
-export function BottomNav({active,nav,theme}) {
+export function BottomNav({active,nav,theme,myPlayerId,profileId}) {
   const S = makeS(theme);
   const tabs=[
     {id:"dashboard",icon:"🏠",label:t("home")},
     {id:"matches",icon:"🎾",label:t("matches_tab")},
     {id:"history",icon:"📋",label:t("history")},
     {id:"events",icon:"📅",label:t("events")},
-    {id:"settings",icon:"⚙️",label:t("settings")}
+    {id:"profile",icon:"👤",label:t("profile_tab_lbl")||"Profile"}
   ];
+  // Profile tab always shows YOUR OWN profile — a pure Admin with no linked
+  // player has no profile to show, so this is their only remaining path to
+  // Settings/Admin tools now that Settings isn't a bottom-nav tab itself.
+  const goToProfileTab = () => myPlayerId ? nav("profile", {profileId: myPlayerId}) : nav("settings");
   return (
     <nav style={S.bottomNav}>
       {tabs.map(tab=>{
         const isMatchView = ["log", "session", "compare", "kotc", "tourney"].includes(active);
-        const isActive = tab.id === active || (tab.id === "matches" && isMatchView);
-        
+        const isProfileTabActive = tab.id === "profile" &&
+          ((active === "profile" && !!myPlayerId && profileId === myPlayerId) || (active === "settings" && !myPlayerId));
+        const isActive = isProfileTabActive || (tab.id !== "profile" && (tab.id === active || (tab.id === "matches" && isMatchView)));
+
+        const onClick = tab.id === "profile" ? goToProfileTab
+          : () => nav(tab.id === "matches" ? "log" : tab.id, tab.id === "history" ? {historyPlayerId: null} : {});
+
         return (
-          <button key={tab.id} onClick={()=>nav(tab.id === "matches" ? "log" : tab.id, tab.id === "history" ? {historyPlayerId: null} : {})} style={{...S.navBtn,...(isActive?{color:theme.accent}:{})}}>
+          <button key={tab.id} onClick={onClick} style={{...S.navBtn,...(isActive?{color:theme.accent}:{})}}>
             <span style={{fontSize:20*(theme.zoom||1.0), lineHeight:1, display:"flex", alignItems:"center", justifyContent:"center"}}>
               {tab.id === "matches" ? (
                 <svg width={20*(theme.zoom||1.0)} height={20*(theme.zoom||1.0)} viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
