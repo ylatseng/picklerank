@@ -33,7 +33,7 @@ function useServiceWorkerStatus() {
 
 function buildReportText({ user, isOnline, pending, sw, cacheInfo, log }) {
   const lines = [];
-  lines.push(`PickleRank Diagnostics Report`);
+  lines.push(`PickleRanks Diagnostics Report`);
   lines.push(`Generated: ${new Date().toLocaleString()}`);
   lines.push(``);
   lines.push(`App Version: ${APP_VERSION} (${APP_UPDATED})`);
@@ -109,7 +109,7 @@ export default function DebugPanel({ theme, user, onClose }) {
   async function handleShare() {
     if (navigator.share) {
       try {
-        await navigator.share({ title: "PickleRank Diagnostics Report", text: reportText });
+        await navigator.share({ title: "PickleRanks Diagnostics Report", text: reportText });
         setCopyState("shared");
         return;
       } catch {

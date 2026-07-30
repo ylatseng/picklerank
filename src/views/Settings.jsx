@@ -440,6 +440,34 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
             value={minGamesDraft}
             onChange={e => setMinGamesDraft(e.target.value)}
             onBlur={() => commitMinGames(minGamesDraft)}/>
+
+          <div style={{borderTop:`1px solid ${theme.border}`, margin:`${16*z}px 0`}} />
+
+          {(() => {
+            const confidenceFilterEnabled = state.rankingsConfidenceFilterEnabled === true;
+            return (
+              <div style={{display:"flex", justifyContent:"space-between", alignItems:"center"}}>
+                <div>
+                  <div style={{fontSize:13*z, color:theme.text, fontWeight:600}}>{t("rankings_confidence_enabled_lbl")||"Rank Only High-Confidence Players"}</div>
+                  <div style={{fontSize:11*z, color:theme.sub, marginTop:3*z}}>
+                    {confidenceFilterEnabled
+                      ? (t("rankings_confidence_enabled_desc")||"Players whose Doubles/Singles rating confidence isn't \"High\" keep their spot in Rankings but show no rank number. Applies separately to each format.")
+                      : (t("rankings_confidence_disabled_desc")||"Off — every visible player gets a rank number, regardless of rating confidence.")}
+                  </div>
+                </div>
+                <button onClick={() => setShared({ rankingsConfidenceFilterEnabled: !confidenceFilterEnabled })} style={{
+                  width:44*z, height:26*z, borderRadius:13*z, border:"none", cursor:"pointer",
+                  background: confidenceFilterEnabled ? theme.accent : theme.border,
+                  position:"relative", transition:"background 0.2s", flexShrink:0
+                }}>
+                  <div style={{
+                    position:"absolute", top:3*z, left: confidenceFilterEnabled ? (44-20)*z : 3*z,
+                    width:20*z, height:20*z, borderRadius:"50%", background:"#fff", transition:"left 0.2s"
+                  }}/>
+                </button>
+              </div>
+            );
+          })()}
         </CSec>
       )}
 
@@ -458,7 +486,8 @@ export default function Settings({state, user, setShared, setUser, nav, theme, m
       )}
 
       <CSec title={t("appearance_sec")} theme={theme}>
-        <AppearanceControls user={user} setUser={setUser} theme={theme}/>
+        <AppearanceControls user={user} setUser={setUser} theme={theme}
+          player={(state.players || []).find(p => p.id === user.myPlayerId)} setShared={setShared}/>
       </CSec>
 
       {/* QUICK LOG TOGGLE */}

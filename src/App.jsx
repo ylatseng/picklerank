@@ -24,7 +24,7 @@ import {
   loadState, saveState, blankState, pingPresence, clearPresence, genId, DEFAULT_RATING,
   syncPendingMatches, readPendingMatches, queueMatchOffline, readCache, subscribeToState, clearLocalCache, 
   queuePlayerOffline, queueTrashOffline, syncPendingPlayers, syncPendingTrash, readPendingPlayers, readPendingTrash,
-  getStarKey, getQuickLogEnabled, toggleQuickLogEnabled
+  getStarKey, getQuickLogEnabled, toggleQuickLogEnabled, sortLeaderboard
 } from './engine.js';
 
 import { makeS, APP_MODES, APP_ACCENTS, APP_FONTS } from './styles.js';
@@ -943,14 +943,21 @@ export default function App() {
   }, [state.presence, user.myPlayerId, isCurrentlyVerified, dualDeviceWarning]);
 
   // ── Compute Active Appearance Settings ─────────────────────────────────────
-  // We resolve the theme variables using the currently logged in player's dictionary.
-  // If no one is logged in, or the player hasn't saved preferences yet, it falls back to the device defaults.
+  // Priority: the linked player's own cloud record (`appearance`, stored on
+  // their Firestore doc — follows them to any device) > this device's local
+  // cache for that player (instant paint + offline fallback) > this device's
+  // pre-login default > hardcoded fallback. Previously appearance only ever
+  // lived in this device's localStorage, so switching which player was logged
+  // in on the SAME device didn't change anything meaningful, and logging in
+  // as the same player on a DIFFERENT device always started from scratch.
+  const linkedPlayer = user.myPlayerId ? state.players?.find(p => p.id === user.myPlayerId) : null;
+  const cloudPref = linkedPlayer?.appearance || {};
   const pref = (user.myPlayerId && user.preferences) ? user.preferences[user.myPlayerId] : {};
-  const activeLangId = pref?.langId || user.langId || "en";
-  const activeModeId = pref?.modeId || user.modeId || "sky";
-  const activeAccentId = pref?.accentId || user.accentId || "green";
-  const activeFontId = pref?.fontId || user.fontId || "heiti";
-  const activeZoomLevel = pref?.zoomLevel || user.zoomLevel || 1.0;
+  const activeLangId = cloudPref.langId || pref?.langId || user.langId || "en";
+  const activeModeId = cloudPref.modeId || pref?.modeId || user.modeId || "sky";
+  const activeAccentId = cloudPref.accentId || pref?.accentId || user.accentId || "green";
+  const activeFontId = cloudPref.fontId || pref?.fontId || user.fontId || "heiti";
+  const activeZoomLevel = cloudPref.zoomLevel || pref?.zoomLevel || user.zoomLevel || 1.0;
   const quickLogEnabled = getQuickLogEnabled(user);
 
   // setLang is called in a useEffect below to avoid running on every render
@@ -998,18 +1005,9 @@ export default function App() {
     favoredPlayerIds: (user.starredPlayers || {})[starKey] || []
   }), [state, user.starredPlayers, starKey]);
   
-  const leaderboard = useMemo(()=>{
-    return [...stats].sort((a,b) => {
-      const gamesA = state.leaderboardFormat === "singles" ? (a.singlesPlayed||0) : (a.doublesPlayed||0);
-      const gamesB = state.leaderboardFormat === "singles" ? (b.singlesPlayed||0) : (b.doublesPlayed||0);
-      if (gamesA === 0 && gamesB > 0) return 1;
-      if (gamesB === 0 && gamesA > 0) return -1;
-      const rateA = state.leaderboardFormat === "singles" ? (a.ratingSingles||3) : (a.ratingDoubles||3);
-      const rateB = state.leaderboardFormat === "singles" ? (b.ratingSingles||3) : (b.ratingDoubles||3);
-      if (rateA !== rateB) return rateB - rateA;
-      return (b.gamesPlayed||0) - (a.gamesPlayed||0);
-    });
-  },[stats, state.leaderboardFormat]);
+  const leaderboard = useMemo(() => sortLeaderboard(stats, state.leaderboardFormat, {
+    confidenceFilterEnabled: state.rankingsConfidenceFilterEnabled === true
+  }), [stats, state.leaderboardFormat, state.rankingsConfidenceFilterEnabled]);
 
   const profilePlayer = profileId ? stats.find(p=>p.id===profileId) : null;
   // The header's identity badge always shows the logged-in player, not
@@ -1030,7 +1028,7 @@ export default function App() {
         reg.active?.postMessage({
           type: 'SCHEDULE_NOTIFICATION',
           title: `🥒 Pickleball in 1 hour: ${ev.title}`,
-          body: `📍 ${ev.venue || 'TBD'} · Tap to open PickleRank`,
+          body: `📍 ${ev.venue || 'TBD'} · Tap to open PickleRanks`,
           tag: `pr-event-${ev.id}`,
           timestamp: notifyAt,
         });
@@ -1212,7 +1210,7 @@ export default function App() {
     const offline = !navigator.onLine;
     return (
       <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center", height: "100dvh", background: "#121212", color: "#50c878", fontSize: "clamp(16px, 5vw, 20px)", fontWeight: "bold", gap: 16, padding: 16, boxSizing: "border-box" }}>
-        <div>PickleRank 🥒</div>
+        <div>PickleRanks 🥒</div>
         {offline && !hasCache ? (
           <div style={{ fontSize: "clamp(12px, 3.5vw, 14px)", color: "#e05050", fontWeight: 700, textAlign: "center", maxWidth: "90vw" }}>
             📶 You're offline and no local data is available yet.<br/>
@@ -1246,7 +1244,23 @@ export default function App() {
                    if (p.id !== id) return p;
                    const entry = { at: Date.now() };
                    const history = [...(p.loginHistory || []), entry].slice(-ACTIVITY_LOG_CAP);
-                   return { ...p, loginHistory: history, lastLoginAt: Date.now() };
+                   const updated = { ...p, loginHistory: history, lastLoginAt: Date.now() };
+                   // First-ever login for this player: seed their cloud appearance
+                   // from whatever was picked on this Welcome screen (language,
+                   // theme, etc.) so that choice actually sticks instead of
+                   // silently reverting once they're linked. A RETURNING player
+                   // already has their own `appearance` here, which correctly
+                   // takes priority from now on — that's the whole point.
+                   if (!p.appearance) {
+                     updated.appearance = {
+                       langId: user.langId || "en",
+                       modeId: user.modeId || "sky",
+                       accentId: user.accentId || "green",
+                       fontId: user.fontId || "heiti",
+                       zoomLevel: user.zoomLevel || 1.0
+                     };
+                   }
+                   return updated;
                  })
                }));
              }}
@@ -1466,7 +1480,10 @@ export default function App() {
                 <button onClick={() => {
                   clearPresence(user.myPlayerId);
                   clearLocalCache();
-                  setUserSettings(u => ({ ...u, myPlayerId:"", verifiedHash:"", isAdmin:false }));
+                  setUserSettings(u => ({
+                    ...u, myPlayerId:"", verifiedHash:"", isAdmin:false,
+                    langId: undefined, modeId: undefined, accentId: undefined, fontId: undefined, zoomLevel: undefined
+                  }));
                   setDualDeviceWarning(false);
                   nav("dashboard");
                 }} style={{

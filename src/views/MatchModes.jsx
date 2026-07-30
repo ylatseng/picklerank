@@ -206,7 +206,7 @@ export function LogMatch({state,players,set,nav,theme,user,showUndo}) {
   }).join("\n  ")}
 
   <!-- Footer -->
-  <text x="240" y="${svgH - 12}" font-family="system-ui,sans-serif" font-size="10" fill="${sub}" text-anchor="middle">PickleRank · Private Group Rating Tracker</text>
+  <text x="240" y="${svgH - 12}" font-family="system-ui,sans-serif" font-size="10" fill="${sub}" text-anchor="middle">PickleRanks · Private Group Rating Tracker</text>
 </svg>`;
 
                 const blob = new Blob([svg], {type:"image/svg+xml"});
@@ -214,13 +214,13 @@ export function LogMatch({state,players,set,nav,theme,user,showUndo}) {
 
                 if (navigator.share && navigator.canShare?.({files:[new File([blob],"match.svg",{type:"image/svg+xml"})]})) {
                   const file = new File([blob], "picklerank-match.svg", {type:"image/svg+xml"});
-                  navigator.share({title:"PickleRank Match", files:[file]}).catch(()=>{});
+                  navigator.share({title:"PickleRanks Match", files:[file]}).catch(()=>{});
                 } else {
                   // Fallback: open in new tab so user can screenshot/save
                   const win = window.open(url, "_blank");
                   if (!win) {
                     // If popup blocked, copy share text instead
-                    const text = `🥒 PickleRank\n${t1} vs ${t2}\n${score}\n🏆 ${winner} wins${isUpset?" 🎉":""}`;
+                    const text = `🥒 PickleRanks\n${t1} vs ${t2}\n${score}\n🏆 ${winner} wins${isUpset?" 🎉":""}`;
                     navigator.clipboard?.writeText(text).then(()=>alert("Result text copied!"));
                   }
                 }
@@ -634,7 +634,7 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
     lines.push(`📈 Most Improved: ${summary.mostImproved?.name} (${summary.mostImproved?.delta >= 0 ? '+' : ''}${summary.mostImproved?.delta.toFixed(3)})`);
     lines.push(`🎯 Total points: ${summary.totalPts}`);
     const text = lines.join('\n');
-    if (navigator.share) navigator.share({ title: 'PickleRank Session', text });
+    if (navigator.share) navigator.share({ title: 'PickleRanks Session', text });
     else { navigator.clipboard.writeText(text); }
   };
 

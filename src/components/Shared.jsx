@@ -54,21 +54,26 @@ export function NameEditor({ player, myPlayerId, theme, setShared }) {
 // shared by Settings and Profile so "change your language" only exists in
 // one place. Saves to the logged-in player's own preferences, or to the
 // device if Guest/Admin with no linked player. ─────────────────────────────
-export function AppearanceControls({ user, setUser, theme }) {
+export function AppearanceControls({ user, setUser, theme, player, setShared }) {
   const S = makeS(theme);
   const z = theme.zoom || 1.0;
-  const pref = (user.myPlayerId && user.preferences) ? user.preferences[user.myPlayerId] : {};
-  const activeLangId = pref?.langId || user.langId || "en";
-  const activeModeId = pref?.modeId || user.modeId || "sky";
-  const activeAccentId = pref?.accentId || user.accentId || "green";
-  const activeFontId = pref?.fontId || user.fontId || "heiti";
-  const activeZoomLevel = pref?.zoomLevel || user.zoomLevel || 1.0;
+  // Priority: the linked player's own cloud record (follows them to any
+  // device) > this device's local cache for that player (instant/offline) >
+  // this device's pre-login default > hardcoded fallback.
+  const cloudPref = player?.appearance || {};
+  const localPref = (user.myPlayerId && user.preferences) ? user.preferences[user.myPlayerId] : {};
+  const activeLangId = cloudPref.langId || localPref?.langId || user.langId || "en";
+  const activeModeId = cloudPref.modeId || localPref?.modeId || user.modeId || "sky";
+  const activeAccentId = cloudPref.accentId || localPref?.accentId || user.accentId || "green";
+  const activeFontId = cloudPref.fontId || localPref?.fontId || user.fontId || "heiti";
+  const activeZoomLevel = cloudPref.zoomLevel || localPref?.zoomLevel || user.zoomLevel || 1.0;
 
   const updateAppearance = (key, val) => {
     // Apply language change synchronously so t() calls on the very next render
     // use the correct language — without this, there's a one-render lag.
     if (key === 'langId') setLang(val);
     if (user.myPlayerId) {
+      // Local cache — instant feedback and an offline fallback.
       setUser(prev => ({
         ...prev,
         preferences: {
@@ -79,6 +84,16 @@ export function AppearanceControls({ user, setUser, theme }) {
           }
         }
       }));
+      // Cloud record — the actual source of truth so this follows the
+      // player's login to any other device, not just this one.
+      if (setShared) {
+        setShared(s => ({
+          ...s,
+          players: (s.players || []).map(p => p.id === user.myPlayerId
+            ? { ...p, appearance: { ...(p.appearance || {}), [key]: val } }
+            : p)
+        }));
+      }
     } else {
       setUser({ [key]: val });
     }
@@ -691,7 +706,7 @@ export function LeaderboardRow({player:p,rank,onClick,theme,format,dimmed}) {
 
   return (
     <div style={{...S.lbRow, opacity: dimmed ? 0.5 : 1}} onClick={onClick}>
-      <div style={S.lbRank}>{medal||<span style={{fontSize:13*z,color:theme.sub}}>#{rank}</span>}</div>
+      <div style={S.lbRank}>{medal||<span style={{fontSize:13*z,color:theme.sub}}>{rank ? `#${rank}` : "—"}</span>}</div>
       <Avatar name={p.name} url={p.avatar} size={36}/>
       <div style={{...S.lbInfo, minWidth:0}}>
         <div style={{display:"flex",alignItems:"center",gap:6*z, minWidth:0}}>
@@ -710,7 +725,7 @@ export function LeaderboardRow({player:p,rank,onClick,theme,format,dimmed}) {
 }
 
 // ─── Profile Helper Components ────────────────────────────────────────────────
-export function EditBaseRating({player:p,set,theme}) {
+export function EditBaseRating({player:p,set,theme,bare=false}) {
   const S=makeS(theme);
   const z = theme.zoom || 1.0;
   const [editing,setEditing]=useState(false);
@@ -738,8 +753,11 @@ export function EditBaseRating({player:p,set,theme}) {
     setEditing(true);
   }
 
+  const Wrapper = bare ? React.Fragment : CollapsibleSec;
+  const wrapperProps = bare ? {} : { title: t("base_rating_sec"), theme, defaultOpen: false };
+
   return (
-    <CollapsibleSec title={t("base_rating_sec")} theme={theme} defaultOpen={false}>
+    <Wrapper {...wrapperProps}>
       <div style={{fontSize:13*z,color:theme.sub,marginBottom:10*z,lineHeight:1.5}}>{t("base_rating_desc")}</div>
       <div style={{display:"flex",gap:10*z,marginBottom:10*z}}>
         {[
@@ -782,7 +800,7 @@ export function EditBaseRating({player:p,set,theme}) {
       ):(
         <button style={S.btnSecondary} onClick={startEdit}>{t("edit_starting_rating")}</button>
       )}
-    </CollapsibleSec>
+    </Wrapper>
   );
 }
 
@@ -870,6 +888,31 @@ export function CollapsibleSec({title, theme, defaultOpen=true, badge, children}
         <span style={{fontSize:10*z, color:theme.sub}}>{open ? "▲" : "▼"}</span>
       </button>
       {open && children}
+    </div>
+  );
+}
+
+// ── Accordion Row — a slim, individually-expandable row meant to live INSIDE
+// a card that groups several related sub-sections under one header/border
+// (e.g. Profile's "Performance" card holding Radar/Point Win%/Trends/
+// Volatility). Same collapse behavior as CollapsibleSec, but no card chrome
+// of its own — just a top divider — since the parent already supplies that. ──
+export function AccordionRow({icon, title, theme, defaultOpen=false, children}) {
+  const z = theme.zoom || 1.0;
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div style={{borderTop:`1px solid ${theme.border}`}}>
+      <button onClick={() => setOpen(o => !o)} style={{
+        width:"100%", display:"flex", alignItems:"center", justifyContent:"space-between",
+        background:"transparent", border:"none", cursor:"pointer", padding:`${10*z}px 0`
+      }}>
+        <div style={{display:"flex", alignItems:"center", gap:6*z, minWidth:0}}>
+          {icon && <span style={{fontSize:13*z, flexShrink:0}}>{icon}</span>}
+          <span style={{fontSize:11*z, fontWeight:700, color:theme.accent, textTransform:"uppercase", letterSpacing:"0.5px", textAlign:"left", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{title}</span>
+        </div>
+        <span style={{fontSize:9*z, color:theme.sub, flexShrink:0, marginLeft:8*z}}>{open ? "▲" : "▼"}</span>
+      </button>
+      {open && <div style={{paddingBottom:10*z}}>{children}</div>}
     </div>
   );
 }

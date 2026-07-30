@@ -205,7 +205,7 @@ export default function Legends({ theme }) {
         {activeTab === 1 && (
           <>
             <Accordion id="1-0" title={t("legend_sec_features", "Features & Stats")}>
-              <ItemRow icon="⚡" title={t("legend_motd_title")} desc={t("legend_motd_desc")} />
+              <ItemRow icon="🎾" title={t("legend_motd_title")} desc={t("legend_motd_desc")} />
               <ItemRow icon="🔥" title={t("legend_pow_title")} desc={t("legend_pow_desc")} />
               <ItemRow icon="📅" title={t("legend_potm_title")} desc={t("legend_potm_desc")} />
               <ItemRow icon="🤝" title={t("legend_team_suggest_title")} desc={t("legend_team_suggest_desc")} />
@@ -280,13 +280,13 @@ export default function Legends({ theme }) {
               </div>
             </Accordion>
 
-            <Accordion id="1-7" title={t("legend_sec_dupr", "PickleRank vs DUPR")}>
+            <Accordion id="1-7" title={t("legend_sec_dupr", "PickleRanks vs DUPR")}>
               <div style={{fontSize:11*z, color:theme.sub, lineHeight:1.6, marginBottom:10*z}}>{t("legend_vs_dupr_intro")}</div>
               <div style={{borderRadius:8*z, overflow:"hidden", border:`1px solid ${theme.border}`, marginBottom:12*z}}>
                 <div style={{display:"grid", gridTemplateColumns:"1fr 1fr 1fr", background:theme.bg, borderBottom:`1px solid ${theme.border}`}}>
                   <div style={{padding:`${6*z}px ${8*z}px`}}></div>
                   <div style={{padding:`${6*z}px ${8*z}px`, fontSize:11*z, fontWeight:700, color:"#40a0e0", textAlign:"center"}}>{t("legend_dupr_col", "DUPR")}</div>
-                  <div style={{padding:`${6*z}px ${8*z}px`, fontSize:11*z, fontWeight:700, color:theme.accent, textAlign:"center"}}>{t("legend_pr_col", "PickleRank")}</div>
+                  <div style={{padding:`${6*z}px ${8*z}px`, fontSize:11*z, fontWeight:700, color:theme.accent, textAlign:"center"}}>{t("legend_pr_col", "PickleRanks")}</div>
                 </div>
                 {[
                   [t("legend_vs_model"),      t("legend_vs_model_dupr"),      t("legend_vs_model_pr")],
@@ -322,7 +322,7 @@ export default function Legends({ theme }) {
               <ItemRow icon="🔁" title={t("legend_rematch_title")} desc={t("legend_rematch_desc")} />
               <ItemRow icon="🔥" title={t("legend_hot_title")} desc={t("legend_hot_desc")} />
               <ItemRow icon="🧊" title={t("legend_cold_title")} desc={t("legend_cold_desc")} />
-              <ItemRow icon="⚡" title={t("legend_motd_title")||"⚡ Quick Log"} desc={"Quick-logged matches show a ⚡ badge in History. Tap the floating ⚡ button from any screen to log a score instantly."} />
+              <ItemRow icon="⚡" title={t("legend_quicklog_title")||"⚡ Quick Log"} desc={t("legend_quicklog_desc")||"Quick-logged matches show a ⚡ badge in History. Tap the floating ⚡ button from any screen to log a score instantly."} />
               <ItemRow icon="🔑" title={"🔑 Admin Player"} desc={"Players granted admin rights by the group admin show a 🔑 badge next to their name on the leaderboard."} />
               <ItemRow icon={<span style={{width:10*z,height:10*z,borderRadius:"50%",background:"#50c878",display:"inline-block",boxShadow:"0 0 5px #50c878"}}/>} title={t("legend_online_title")} desc={t("legend_online_desc")} />
               <ItemRow icon="📊" title={t("legend_conf_icon_title")} desc={t("legend_conf_icon_desc")} />

@@ -16,7 +16,7 @@ async function scheduleEventNotification(event) {
   reg.active?.postMessage({
     type: 'SCHEDULE_NOTIFICATION',
     title: `🥒 Pickleball in 1 hour: ${event.title}`,
-    body: `📍 ${event.venue || 'TBD'} · Tap to open PickleRank`,
+    body: `📍 ${event.venue || 'TBD'} · Tap to open PickleRanks`,
     tag: `pr-event-${event.id}`,
     timestamp: notifyAt
   });

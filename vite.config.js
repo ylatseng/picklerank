@@ -21,8 +21,8 @@ export default defineConfig({
         clientsClaim: false,
       },
       manifest: {
-        name: 'PickleRank',
-        short_name: 'PickleRank',
+        name: 'PickleRanks',
+        short_name: 'PickleRanks',
         description: 'Track your pickleball matches offline',
         theme_color: '#ffffff',
         icons: [

@@ -1,6 +1,6 @@
 {
-  "name": "PickleRank",
-  "short_name": "PickleRank",
+  "name": "PickleRanks",
+  "short_name": "PickleRanks",
   "description": "Private pickleball ELO rating tracker",
   "start_url": "/",
   "display": "standalone",

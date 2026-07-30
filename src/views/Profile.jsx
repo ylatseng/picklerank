@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { t, fmtDate, ratingColor, ratingLabel, fmtDelta, ratingConfidence, computeVolatility, getRatingExtremes, getPlayerRank, getPlayerGoal, setPlayerGoal, performLogout, DEFAULT_RATING } from '../engine.js';
 import { makeS } from '../styles.js';
 import {
-  Avatar, CollapsibleSec, RadarChart, MatchCard, ConfirmInline,
+  Avatar, CollapsibleSec, AccordionRow, RadarChart, MatchCard, ConfirmInline,
   EditBaseRating, SynergyRow, Sparkline, MatchEditModal, Empty,
   NameEditor, AppearanceControls, QuickLogToggle, PinManager
 } from '../components/Shared.jsx';
@@ -128,7 +128,7 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
   // teammate's profile from Rankings/History" — the rank card, personal
   // settings, and logout below only make sense in the former case.
   const isOwnProfile = !!user?.myPlayerId && user.myPlayerId === p.id;
-  const rankOpts = { inactivityDays: state?.inactivityDays || 60, minGames: state?.minGamesToShow || 0, filterEnabled: state?.rankingsFilterEnabled !== false };
+  const rankOpts = { inactivityDays: state?.inactivityDays || 60, minGames: state?.minGamesToShow || 0, filterEnabled: state?.rankingsFilterEnabled !== false, confidenceFilterEnabled: state?.rankingsConfidenceFilterEnabled === true };
   const doublesRank = isOwnProfile ? getPlayerRank(players, p.id, "doubles", rankOpts) : null;
   const singlesRank = isOwnProfile ? getPlayerRank(players, p.id, "singles", rankOpts) : null;
 
@@ -151,9 +151,9 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
     const t1=m.teamNames?.t1||m.teams?.[0]?.map(getName).join(" & ")||"TBD";
     const t2=m.teamNames?.t2||m.teams?.[1]?.map(getName).join(" & ")||"TBD";
     const winner=m.winnerTeam===0?t1:t2;
-    let txt=`🥒 PickleRank Match\n📅 ${fmtDate(m.date)} · ${m.type}\n📍 ${m.venue||""}\n${t1} vs ${t2}\n`+(m.games||[]).map((g,i)=>`G${i+1}: ${g.a}–${g.b}`).join(" | ");
+    let txt=`🥒 PickleRanks Match\n📅 ${fmtDate(m.date)} · ${m.type}\n📍 ${m.venue||""}\n${t1} vs ${t2}\n`+(m.games||[]).map((g,i)=>`G${i+1}: ${g.a}–${g.b}`).join(" | ");
     txt+=`\n🏆 Winner: ${winner} (${m.team1Wins}–${m.team2Wins} games)`;
-    if(navigator.share) navigator.share({title:"PickleRank Match",text:txt});
+    if(navigator.share) navigator.share({title:"PickleRanks Match",text:txt});
     else { navigator.clipboard.writeText(txt); alert("Copied!"); }
   }
   
@@ -236,10 +236,25 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
       )}
 
       <CollapsibleSec title={t("profile_card_lbl")||"Profile"} theme={theme}>
-        <div style={{display:"flex",alignItems:"center",gap:14*z,marginBottom:16*z}}>
+        <div style={{display:"flex",alignItems:"flex-start",gap:14*z,marginBottom:16*z}}>
           <Avatar name={p.name} url={p.avatar} size={60}/>
-          <div style={{flex:1}}>
-            <div style={{fontSize:22*z,fontWeight:800,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:"100%"}}>{p.name}</div>
+          <div style={{flex:1, minWidth:0}}>
+            <div style={{display:"flex", alignItems:"flex-start", justifyContent:"space-between", gap:8*z}}>
+              <div style={{fontSize:22*z,fontWeight:800,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:"100%"}}>{p.name}</div>
+              {/* Logout — pinned here (always-open, top of page) instead of
+                  buried below ~14 collapsible cards at the bottom. */}
+              {isOwnProfile && (
+                <button
+                  onClick={() => performLogout(setUser, nav)}
+                  style={{
+                    background:"transparent", border:"none", cursor:"pointer", flexShrink:0,
+                    display:"flex", alignItems:"center", gap:3*z,
+                    fontSize:11*z, fontWeight:700, color:"#e05050", padding:`${2*z}px 0`
+                  }}>
+                  ⏻ {t("logout_btn")}
+                </button>
+              )}
+            </div>
 
             {/* Doubles rating + confidence */}
             <div style={{display:"flex", gap:6*z, marginTop:6*z, alignItems:"center"}}>
@@ -312,122 +327,27 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
         </CollapsibleSec>
       )}
 
-      {/* ── QUICK LOG TOGGLE — pulled out of the collapsed My Settings card
-          below so it doesn't require digging to find. Also reachable via
-          the ⚡ icon in the header on every screen — same toggle either way. ── */}
+      {/* ── RATING RECORDS — Peak/Low, right after Your Rank since both
+          answer "where do I stand" ──────────────────────────────────────── */}
+      <RatingRecordsCard doublesHistory={p.ratingHistoryDoubles} singlesHistory={p.ratingHistorySingles} theme={theme} z={z}/>
+
+      {/* ── QUICK LOG TOGGLE — reachable here and via the ⚡ icon in the header
+          on every screen — same toggle either way. ── */}
       {isOwnProfile && (
         <CollapsibleSec title={t("quick_log_floater")||"⚡ Quick Log Button"} theme={theme}>
           <QuickLogToggle user={user} setUser={setUser} theme={theme}/>
         </CollapsibleSec>
       )}
 
-      {/* ── RATING RECORDS — Peak/Low, moved up near the top ──────────────── */}
-      <RatingRecordsCard doublesHistory={p.ratingHistoryDoubles} singlesHistory={p.ratingHistorySingles} theme={theme} z={z}/>
-
-      <CollapsibleSec title={t("performance_profile")} theme={theme} defaultOpen={false}>
-         <RadarChart player={p} theme={theme} />
-      </CollapsibleSec>
-
-      {/* POINT WIN % BREAKDOWN */}
-      {(p.ptWinPct !== null) && (
-      <CollapsibleSec title={t("pt_win_pct_sec") || "🎯 Point Win %"} theme={theme} defaultOpen={false}>
-        <div style={{fontSize:11*z, color:theme.sub, marginBottom:10*z}}>{t("pt_win_pct_desc") || "Points won vs total points played. 50% = perfectly even; elite players typically hold 54–58%."}</div>
-        {[
-          { label: t("overview_total_matches") || "Overall", pct: p.ptWinPct, played: gamesPlayed },
-          { label: t("overview_doubles"), pct: p.doublesPtWinPct, played: p.doublesPlayed },
-          { label: t("overview_singles"), pct: p.singlesPtWinPct, played: p.singlesPlayed },
-        ].map(({ label, pct, played }) => pct === null ? null : (
-          <div key={label} style={{marginBottom:10*z}}>
-            <div style={{display:"flex", justifyContent:"space-between", fontSize:11*z, marginBottom:3*z}}>
-              <span style={{color:theme.text, fontWeight:600}}>{label}</span>
-              <span style={{color: pct >= 50 ? "#50c878" : "#e05050", fontWeight:700}}>{pct}% <span style={{color:theme.sub, fontWeight:400}}>({played} {t("stat_matches") || "matches"})</span></span>
-            </div>
-            <div style={{height:7*z, background:theme.border, borderRadius:4*z, overflow:"hidden", position:"relative"}}>
-              {/* 50% marker */}
-              <div style={{position:"absolute", left:"50%", top:0, width:1, height:"100%", background:theme.sub, opacity:0.5, zIndex:1}}/>
-              <div style={{width:`${Math.min(100,pct)}%`, height:"100%", background: pct >= 50 ? "#50c878" : "#e05050", borderRadius:4*z, transition:"width 0.4s"}}/>
-            </div>
-          </div>
-        ))}
-      </CollapsibleSec>
-      )}
-
-      {/* FUN STATS SECTION */}
-      <CollapsibleSec title={t("fun_stats_sec")} theme={theme} defaultOpen={false}>
-        {!funStats.bestPartner && !funStats.nemesis && !funStats.pigeon ? (
-           <div style={{fontSize:12*z, color:theme.sub, textAlign:"center", padding:"10px 0"}}>
-             {t("unlock_fun_stats")} <br/><span style={{fontSize: 10*z}}>{t("requires_min_games")}</span>
-           </div>
-        ) : (
-           <div style={{display:"flex", flexDirection:"column", gap: 0}}>
-             {funStats.bestPartner && <SynergyRow icon="👯" title={t("best_partner") || "Best Partner"} pid={funStats.bestPartner.pid} pct={funStats.bestPartner.pct} color="#50c878" theme={theme} getName={getName} record={funStats.bestPartner.record} />}
-             {funStats.nemesis && <SynergyRow icon="👹" title={t("nemesis") || "Nemesis"} pid={funStats.nemesis.pid} pct={funStats.nemesis.pct} subText="Loss Rate" color="#e05050" theme={theme} getName={getName} record={funStats.nemesis.record} />}
-             {funStats.pigeon && <SynergyRow icon="🐦" title={t("pigeon") || "Pigeon"} pid={funStats.pigeon.pid} pct={funStats.pigeon.pct} color="#40a0e0" theme={theme} getName={getName} record={funStats.pigeon.record} />}
-           </div>
-        )}
-      </CollapsibleSec>
-
-      <CollapsibleSec title={t("badges_sec")} theme={theme} defaultOpen={false}>
-        <div style={{display:"flex", gap:8*z, flexWrap:"wrap"}}>
-          {ALL_BADGES.map(b => (
-            <div key={b.label} className={b.earned ? "badge-earned" : "badge-locked"} style={{display:"flex", flexDirection:"column", alignItems:"flex-start", gap:2*z, background:theme.bg, border:`1px solid ${theme.border}`, padding:`${6*z}px ${8*z}px`, borderRadius:8*z, flex:"1 1 45%"}}>
-              <div style={{display:"flex", alignItems:"center", gap:6*z}}>
-                <span style={{fontSize:16*z}}>{b.icon}</span>
-                <span style={{fontSize:11*z, fontWeight:600, color:theme.text}}>{b.label}</span>
-              </div>
-              {!b.earned && <div style={{fontSize:9*z, color:theme.sub, marginLeft:22*z}}>{b.progress}</div>}
-            </div>
-          ))}
-        </div>
-      </CollapsibleSec>
-
-      <CollapsibleSec title={`${t("rating_history_sec")} (${t("overview_doubles")})`} theme={theme} defaultOpen={false}>
-        <Sparkline history={p.ratingHistoryDoubles} width={320} height={60} theme={theme}/>
-      </CollapsibleSec>
-      <CollapsibleSec title={`${t("rating_history_sec")} (${t("overview_singles")})`} theme={theme} defaultOpen={false}>
-        <Sparkline history={p.ratingHistorySingles} width={320} height={60} theme={theme}/>
-      </CollapsibleSec>
-
-      {/* ── RATING VOLATILITY ──────────────────────────────────────────── */}
-      {(() => {
-        const dVol = computeVolatility(p.ratingHistoryDoubles);
-        const sVol = computeVolatility(p.ratingHistorySingles);
-        if (dVol === null && sVol === null) return null;
-        const volLabel = v => v < 0.02 ? t("volatility_low") : v < 0.05 ? t("volatility_med") : t("volatility_high");
-        const volColor = v => v < 0.02 ? "#50c878" : v < 0.05 ? "#f0a830" : "#e05050";
-        const VolBar = ({ vol, label }) => vol === null ? null : (
-          <div style={{marginBottom:8*z}}>
-            <div style={{display:"flex",justifyContent:"space-between",fontSize:11*z,marginBottom:3*z}}>
-              <span style={{color:theme.sub}}>{label}</span>
-              <span style={{color:volColor(vol),fontWeight:700}}>{volLabel(vol)} ({vol.toFixed(3)})</span>
-            </div>
-            <div style={{height:6*z,background:theme.border,borderRadius:3*z,overflow:"hidden"}}>
-              <div style={{width:`${Math.min(100, vol / 0.08 * 100)}%`,height:"100%",background:volColor(vol),borderRadius:3*z,transition:"width 0.4s"}}/>
-            </div>
-          </div>
-        );
-        return (
-          <CollapsibleSec title={t("volatility_sec")} theme={theme} defaultOpen={false}>
-            <div style={{fontSize:11*z,color:theme.sub,marginBottom:10*z}}>{t("volatility_desc")}</div>
-            <VolBar vol={dVol} label={t("overview_doubles")} />
-            <VolBar vol={sVol} label={t("overview_singles")} />
-          </CollapsibleSec>
-        );
-      })()}
-
-      {/* ── PERSONAL GOAL ──────────────────────────────────────────────── */}
-      {(isAdmin || user?.myPlayerId === p.id) && (
-        <GoalSection player={p} user={user} setUser={setUser} theme={theme} />
-      )}
-
-      {/* ── MY SETTINGS — personal preferences, only on your own profile.
-          Reuses the exact same components Settings.jsx uses for these, so
-          changing your language/theme/PIN here and there can never drift. ── */}
+      {/* ── MY SETTINGS — moved up here (was buried near the bottom) since
+          it's the single most-visited card on your own profile. Reuses the
+          exact same components Settings.jsx uses for these, so changing your
+          language/theme/PIN here and there can never drift. ── */}
       {isOwnProfile && (
         <CollapsibleSec title={t("my_settings_sec")||"⚙️ My Settings"} theme={theme} defaultOpen={false}>
           <NameEditor player={p} myPlayerId={user.myPlayerId} theme={theme} setShared={set}/>
           <div style={{borderTop:`1px solid ${theme.border}`, margin:`${14*z}px 0`}}/>
-          <AppearanceControls user={user} setUser={setUser} theme={theme}/>
+          <AppearanceControls user={user} setUser={setUser} theme={theme} player={p} setShared={set}/>
           <div style={{borderTop:`1px solid ${theme.border}`, margin:`${14*z}px 0`}}/>
           <PinManager player={p} hasPIN={!!p.pin} theme={theme} onSave={(newPin) => {
             set(s => ({ ...s, players: (s.players||[]).map(pl => pl.id === p.id ? { ...pl, pin: newPin || null } : pl) }));
@@ -435,41 +355,144 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
         </CollapsibleSec>
       )}
 
-      {/* Starting ratings — admin only. Regular users cannot alter their own ratings
-          as that would allow gaming the system. Admin sets initial DUPR import values. */}
-      {isAdmin && (
-        <EditBaseRating player={p} set={set} theme={theme}/>
-      )}
+      {/* ── PERFORMANCE — merges the Radar, Point Win %, both Rating Trend
+          sparklines, and Rating Volatility into one card (was 5 separate
+          bordered cards). Each stays individually expandable. ── */}
+      <CollapsibleSec title={t("performance_sec")||"📊 Performance"} theme={theme} defaultOpen={false}>
+        <AccordionRow icon="👤" title={t("performance_profile")} theme={theme}>
+          <RadarChart player={p} theme={theme} />
+        </AccordionRow>
 
-      {/* Admin Role Grant — only the global admin can promote/demote players */}
-      {isAdmin && (
-        <CollapsibleSec title={t("admin_role_title")||"🔑 Admin Role"} theme={theme} defaultOpen={false}>
-          <div style={{fontSize:12*z, color:theme.sub, marginBottom:12*z}}>
-            {t("admin_role_desc")||"When enabled, this player will receive full admin access automatically after verifying their PIN."}
-          </div>
-          <div style={{display:"flex", justifyContent:"space-between", alignItems:"center"}}>
-            <div>
-              <div style={{fontSize:13*z, fontWeight:700, color: p.isAdminPlayer ? theme.accent : theme.text}}>
-                {p.isAdminPlayer ? (t("admin_granted")||"✅ Admin access granted") : (t("admin_regular")||"Regular player")}
+        {(p.ptWinPct !== null) && (
+          <AccordionRow icon="🎯" title={t("pt_win_pct_sec") || "Point Win %"} theme={theme}>
+            <div style={{fontSize:11*z, color:theme.sub, marginBottom:10*z}}>{t("pt_win_pct_desc") || "Points won vs total points played. 50% = perfectly even; elite players typically hold 54–58%."}</div>
+            {[
+              { label: t("overview_total_matches") || "Overall", pct: p.ptWinPct, played: gamesPlayed },
+              { label: t("overview_doubles"), pct: p.doublesPtWinPct, played: p.doublesPlayed },
+              { label: t("overview_singles"), pct: p.singlesPtWinPct, played: p.singlesPlayed },
+            ].map(({ label, pct, played }) => pct === null ? null : (
+              <div key={label} style={{marginBottom:10*z}}>
+                <div style={{display:"flex", justifyContent:"space-between", fontSize:11*z, marginBottom:3*z}}>
+                  <span style={{color:theme.text, fontWeight:600}}>{label}</span>
+                  <span style={{color: pct >= 50 ? "#50c878" : "#e05050", fontWeight:700}}>{pct}% <span style={{color:theme.sub, fontWeight:400}}>({played} {t("stat_matches") || "matches"})</span></span>
+                </div>
+                <div style={{height:7*z, background:theme.border, borderRadius:4*z, overflow:"hidden", position:"relative"}}>
+                  {/* 50% marker */}
+                  <div style={{position:"absolute", left:"50%", top:0, width:1, height:"100%", background:theme.sub, opacity:0.5, zIndex:1}}/>
+                  <div style={{width:`${Math.min(100,pct)}%`, height:"100%", background: pct >= 50 ? "#50c878" : "#e05050", borderRadius:4*z, transition:"width 0.4s"}}/>
+                </div>
               </div>
-              <div style={{fontSize:11*z, color:theme.sub, marginTop:2*z}}>
-                {p.isAdminPlayer ? (t("admin_login_admin")||"Logs in with PIN → gets admin access") : (t("admin_login_regular")||"Logs in with PIN → regular access")}
+            ))}
+          </AccordionRow>
+        )}
+
+        <AccordionRow icon="📈" title={`${t("rating_history_sec")} (${t("overview_doubles")})`} theme={theme}>
+          <Sparkline history={p.ratingHistoryDoubles} width={320} height={60} theme={theme}/>
+        </AccordionRow>
+        <AccordionRow icon="📈" title={`${t("rating_history_sec")} (${t("overview_singles")})`} theme={theme}>
+          <Sparkline history={p.ratingHistorySingles} width={320} height={60} theme={theme}/>
+        </AccordionRow>
+
+        {(() => {
+          const dVol = computeVolatility(p.ratingHistoryDoubles);
+          const sVol = computeVolatility(p.ratingHistorySingles);
+          if (dVol === null && sVol === null) return null;
+          const volLabel = v => v < 0.02 ? t("volatility_low") : v < 0.05 ? t("volatility_med") : t("volatility_high");
+          const volColor = v => v < 0.02 ? "#50c878" : v < 0.05 ? "#f0a830" : "#e05050";
+          const VolBar = ({ vol, label }) => vol === null ? null : (
+            <div style={{marginBottom:8*z}}>
+              <div style={{display:"flex",justifyContent:"space-between",fontSize:11*z,marginBottom:3*z}}>
+                <span style={{color:theme.sub}}>{label}</span>
+                <span style={{color:volColor(vol),fontWeight:700}}>{volLabel(vol)} ({vol.toFixed(3)})</span>
+              </div>
+              <div style={{height:6*z,background:theme.border,borderRadius:3*z,overflow:"hidden"}}>
+                <div style={{width:`${Math.min(100, vol / 0.08 * 100)}%`,height:"100%",background:volColor(vol),borderRadius:3*z,transition:"width 0.4s"}}/>
               </div>
             </div>
-            <button
-              onClick={() => set(s => ({
-                ...s,
-                players: (s.players || []).map(pl => pl.id === p.id ? {...pl, isAdminPlayer: !pl.isAdminPlayer} : pl)
-              }))}
-              style={{
-                padding:`${8*z}px ${16*z}px`, borderRadius:8*z, fontSize:12*z, fontWeight:700,
-                cursor:"pointer", border:`1px solid ${p.isAdminPlayer ? "#e05050" : theme.accent}`,
-                background:"transparent", color: p.isAdminPlayer ? "#e05050" : theme.accent,
-                flexShrink: 0
-              }}>
-              {p.isAdminPlayer ? (t("revoke_admin")||"Revoke Admin") : (t("grant_admin")||"Grant Admin")}
-            </button>
+          );
+          return (
+            <AccordionRow icon="📉" title={t("volatility_sec")} theme={theme}>
+              <div style={{fontSize:11*z,color:theme.sub,marginBottom:10*z}}>{t("volatility_desc")}</div>
+              <VolBar vol={dVol} label={t("overview_doubles")} />
+              <VolBar vol={sVol} label={t("overview_singles")} />
+            </AccordionRow>
+          );
+        })()}
+      </CollapsibleSec>
+
+      {/* ── FUN & ACHIEVEMENTS — merges Fun Stats + Achievements into one card ── */}
+      <CollapsibleSec title={t("fun_achievements_sec")||"🎉 Fun & Achievements"} theme={theme} defaultOpen={false}>
+        <AccordionRow icon="🎉" title={t("fun_stats_sec")} theme={theme}>
+          {!funStats.bestPartner && !funStats.nemesis && !funStats.pigeon ? (
+             <div style={{fontSize:12*z, color:theme.sub, textAlign:"center", padding:"10px 0"}}>
+               {t("unlock_fun_stats")} <br/><span style={{fontSize: 10*z}}>{t("requires_min_games")}</span>
+             </div>
+          ) : (
+             <div style={{display:"flex", flexDirection:"column", gap: 0}}>
+               {funStats.bestPartner && <SynergyRow icon="👯" title={t("best_partner") || "Best Partner"} pid={funStats.bestPartner.pid} pct={funStats.bestPartner.pct} color="#50c878" theme={theme} getName={getName} record={funStats.bestPartner.record} />}
+               {funStats.nemesis && <SynergyRow icon="👹" title={t("nemesis") || "Nemesis"} pid={funStats.nemesis.pid} pct={funStats.nemesis.pct} subText="Loss Rate" color="#e05050" theme={theme} getName={getName} record={funStats.nemesis.record} />}
+               {funStats.pigeon && <SynergyRow icon="🐦" title={t("pigeon") || "Pigeon"} pid={funStats.pigeon.pid} pct={funStats.pigeon.pct} color="#40a0e0" theme={theme} getName={getName} record={funStats.pigeon.record} />}
+             </div>
+          )}
+        </AccordionRow>
+
+        <AccordionRow icon="🎖️" title={t("badges_sec")} theme={theme}>
+          <div style={{display:"flex", gap:8*z, flexWrap:"wrap"}}>
+            {ALL_BADGES.map(b => (
+              <div key={b.label} className={b.earned ? "badge-earned" : "badge-locked"} style={{display:"flex", flexDirection:"column", alignItems:"flex-start", gap:2*z, background:theme.bg, border:`1px solid ${theme.border}`, padding:`${6*z}px ${8*z}px`, borderRadius:8*z, flex:"1 1 45%"}}>
+                <div style={{display:"flex", alignItems:"center", gap:6*z}}>
+                  <span style={{fontSize:16*z}}>{b.icon}</span>
+                  <span style={{fontSize:11*z, fontWeight:600, color:theme.text}}>{b.label}</span>
+                </div>
+                {!b.earned && <div style={{fontSize:9*z, color:theme.sub, marginLeft:22*z}}>{b.progress}</div>}
+              </div>
+            ))}
           </div>
+        </AccordionRow>
+      </CollapsibleSec>
+
+      {/* ── PERSONAL GOAL — kept standalone; it's an input form, not a
+          read-only stat, so it didn't fit cleanly inside Performance. ── */}
+      {(isAdmin || user?.myPlayerId === p.id) && (
+        <GoalSection player={p} user={user} setUser={setUser} theme={theme} />
+      )}
+
+      {/* ── ADMIN TOOLS — merges Starting/Base Rating + Admin Role Grant into
+          one card, admin only. Regular users cannot alter their own ratings
+          as that would allow gaming the system. ── */}
+      {isAdmin && (
+        <CollapsibleSec title={t("admin_tools_sec")||"🔑 Admin Tools"} theme={theme} defaultOpen={false}>
+          <AccordionRow icon="🎯" title={t("base_rating_sec")||"Starting / Base Rating"} theme={theme}>
+            <EditBaseRating player={p} set={set} theme={theme} bare/>
+          </AccordionRow>
+          <AccordionRow icon="🔑" title={t("admin_role_title")||"Admin Role"} theme={theme}>
+            <div style={{fontSize:12*z, color:theme.sub, marginBottom:12*z}}>
+              {t("admin_role_desc")||"When enabled, this player will receive full admin access automatically after verifying their PIN."}
+            </div>
+            <div style={{display:"flex", justifyContent:"space-between", alignItems:"center"}}>
+              <div>
+                <div style={{fontSize:13*z, fontWeight:700, color: p.isAdminPlayer ? theme.accent : theme.text}}>
+                  {p.isAdminPlayer ? (t("admin_granted")||"✅ Admin access granted") : (t("admin_regular")||"Regular player")}
+                </div>
+                <div style={{fontSize:11*z, color:theme.sub, marginTop:2*z}}>
+                  {p.isAdminPlayer ? (t("admin_login_admin")||"Logs in with PIN → gets admin access") : (t("admin_login_regular")||"Logs in with PIN → regular access")}
+                </div>
+              </div>
+              <button
+                onClick={() => set(s => ({
+                  ...s,
+                  players: (s.players || []).map(pl => pl.id === p.id ? {...pl, isAdminPlayer: !pl.isAdminPlayer} : pl)
+                }))}
+                style={{
+                  padding:`${8*z}px ${16*z}px`, borderRadius:8*z, fontSize:12*z, fontWeight:700,
+                  cursor:"pointer", border:`1px solid ${p.isAdminPlayer ? "#e05050" : theme.accent}`,
+                  background:"transparent", color: p.isAdminPlayer ? "#e05050" : theme.accent,
+                  flexShrink: 0
+                }}>
+                {p.isAdminPlayer ? (t("revoke_admin")||"Revoke Admin") : (t("grant_admin")||"Grant Admin")}
+              </button>
+            </div>
+          </AccordionRow>
         </CollapsibleSec>
       )}
 
@@ -506,10 +529,11 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
         )}
       </CollapsibleSec>
 
-      {/* ── ADMIN SETTINGS + LOGOUT — page-ending actions, own profile only.
-          Settings is no longer a bottom-nav tab; this is now the only way a
-          linked Admin reaches Rankings Settings, Login Activity, Branding,
-          Backup/Restore, and the Danger Zone. ── */}
+      {/* ── ADMIN SETTINGS — page-ending action, own profile only. Settings is
+          no longer a bottom-nav tab; this is now the only way a linked Admin
+          reaches Rankings Settings, Login Activity, Branding, Backup/Restore,
+          and the Danger Zone. (Logout itself now lives at the top of the
+          Profile card above, next to the name — no scrolling required.) ── */}
       {isOwnProfile && isAdmin && (
         <div onClick={() => nav("settings")} style={{
           display:"flex", alignItems:"center", justifyContent:"space-between", cursor:"pointer",
@@ -519,12 +543,6 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
           <span style={{fontSize:13*z, fontWeight:700, color:"#e08080"}}>🔐 {t("admin_settings_link")||"Admin Settings"}</span>
           <span style={{color:"#e08080"}}>→</span>
         </div>
-      )}
-      {isOwnProfile && (
-        <button style={{...S.btnSecondary, width:"100%", marginTop:0, borderColor:"#e05050", color:"#e05050"}}
-          onClick={() => performLogout(setUser, nav)}>
-          {t("logout_btn")}
-        </button>
       )}
     </div>
   );

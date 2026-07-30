@@ -1,9 +1,66 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.102";
+export const APP_VERSION = "2.2.108";
 export const APP_UPDATED = "2026-07-29";
 
 export const RELEASES = [
+    {
+    version: "2.2.108",
+    date: "2026-07-29",
+    title: "Profile Tab Consolidated: 16 Cards Down to 10",
+    changes: [
+      "✨ IMPROVED: ⚙️ My Settings moved up to right after the Quick Log Button card — no longer buried near the bottom of the page.",
+      "✨ IMPROVED: 👤 Performance Profile (radar), 🎯 Point Win %, both 📈 Rating Trend charts, and 📉 Rating Volatility merged into one collapsible 📊 Performance card — each stays individually expandable inside it.",
+      "✨ IMPROVED: 🎉 Fun Stats and 🎖️ Achievements merged into one collapsible 🎉 Fun & Achievements card.",
+      "✨ IMPROVED: 🎯 Starting/Base Rating and 🔑 Admin Role merged into one collapsible 🔑 Admin Tools card (admin only).",
+    ]
+    },
+    {
+    version: "2.2.107",
+    date: "2026-07-29",
+    title: "Fix: Appearance Now Follows Your Login, Not the Device",
+    changes: [
+      "🐛 FIX: Language, background theme, accent, font, and display size were stored only in the current device's local storage. Logging in as the same player on a different device always started from scratch, and switching between players on a shared device didn't reliably restore each person's own look. Appearance now lives on each player's own account and follows them to any device.",
+      "🐛 FIX: A pure Admin session (no linked player) left its appearance choice sitting in the device's local storage after logging out, where it could get baked into the very next brand-new player's account on their first login. Logging out now resets the device's pre-login defaults so this can't leak between people sharing a device.",
+    ]
+    },
+    {
+    version: "2.2.106",
+    date: "2026-07-29",
+    title: "Translation Fixes: Chinese UI Labels & Icons",
+    changes: [
+      "🌐 TRANSLATION: Fixed several Settings/Profile labels that were showing raw translation keys or silently falling back to English in Traditional/Simplified Chinese — Enable Rankings Filtering, My Settings, Your Rank, Rating Records, Admin Settings, Event History, and about a dozen more.",
+      "🐛 FIX: 👤 Performance Profile was missing its icon when viewed in Chinese (Traditional & Simplified) — the English translation had it, the Chinese ones didn't.",
+      "🐛 FIX: Legends → Features → Icons had a 'Quick Log' entry mistakenly reusing the 'Match of the Day' translation key, so it displayed the wrong title. Given its own key.",
+    ]
+    },
+    {
+    version: "2.2.105",
+    date: "2026-07-29",
+    title: "New: Rank Only High-Confidence Players",
+    changes: [
+      "✨ NEW: Admin toggle in 🏆 Rankings Settings — \"Rank Only High-Confidence Players.\" When on, a player whose Doubles/Singles rating confidence isn't \"High\" keeps their spot in Rankings and Your Rank, ordered by rating, but shows no rank number instead of one. Applies separately to Doubles and Singles. Off by default.",
+    ]
+    },
+    {
+    version: "2.2.104",
+    date: "2026-07-29",
+    title: "Profile: Rating Records Reordered, Log Out Moved to Top",
+    changes: [
+      "✨ IMPROVED: 📊 Rating Records now sits directly under 🏆 Your Rank instead of after the Quick Log Button card.",
+      "✨ IMPROVED: Log out moved from a full-width button at the very bottom of Profile (below roughly 14 collapsed cards) to a small link at the top of the Profile card, right next to your name — no scrolling required.",
+    ]
+    },
+    {
+    version: "2.2.103",
+    date: "2026-07-29",
+    title: "Rebrand to PickleRanks; Home Highlights Consolidated; Match of the Day Icon Fix",
+    changes: [
+      "✨ REBRAND: App renamed to PickleRanks across the header, PWA app name, browser tab title, loading screen, share-card text, and the Legends \"PickleRanks vs DUPR\" comparison — in every supported language.",
+      "🐛 FIX: Match of the Day's default icon (⚡) was identical to the Quick Log button's icon, causing visual confusion in the header and on Home. Changed to 🎾.",
+      "✨ IMPROVED: Home tab's 🎾 Match of the Day / 🔥 Players of the Week / 📈 Players of the Month — previously three separately-bordered cards — are now tabs inside one Highlights card.",
+    ]
+    },
     {
     version: "2.2.102",
     date: "2026-07-29",

@@ -195,14 +195,37 @@ export function isPlayerActive(p, format, inactivityDays = 60, minGames = 0, fil
   return daysSince <= inactivityDays;
 }
 
+// Confidence-based ranking: a player only counts as "High" confidence (and
+// therefore eligible for a rank number) at or above this threshold. Same cut
+// used for the accent color / label shown on Profile's rating bars, so a
+// player who reads as green "High" there is exactly who qualifies here.
+export const CONFIDENCE_HIGH_THRESHOLD = 75;
+
+export function isPlayerConfidentlyRanked(p, format, confidenceFilterEnabled = false) {
+  // Admin kill switch — when off, everyone is eligible regardless of confidence.
+  if (!confidenceFilterEnabled) return true;
+  const conf = format === "singles" ? (p.singlesConfidence || 0) : (p.doublesConfidence || 0);
+  return conf >= CONFIDENCE_HIGH_THRESHOLD;
+}
+
 // Ranking sort: zero-game players sink to the bottom (rather than being
 // excluded), then by rating (descending), then by games played as a
-// tiebreaker. Single source of truth for Dashboard's leaderboard AND
-// per-player rank lookups below — previously this comparator lived only
-// inline in App.jsx's leaderboard useMemo, which meant computing "your rank"
-// anywhere else would have needed its own copy that could silently drift.
-export function sortLeaderboard(players, format) {
+// tiebreaker. When confidenceFilterEnabled is on, players whose rating
+// confidence isn't "High" sink below everyone who qualifies (but are still
+// ordered by rating among themselves) — they're unranked, not removed.
+// Single source of truth for Dashboard's leaderboard AND per-player rank
+// lookups below — previously this comparator lived only inline in App.jsx's
+// leaderboard useMemo, which meant computing "your rank" anywhere else would
+// have needed its own copy that could silently drift.
+export function sortLeaderboard(players, format, opts = {}) {
+  const { confidenceFilterEnabled = false } = opts;
   return [...(players || [])].sort((a, b) => {
+    if (confidenceFilterEnabled) {
+      const qualA = isPlayerConfidentlyRanked(a, format, true);
+      const qualB = isPlayerConfidentlyRanked(b, format, true);
+      if (qualA && !qualB) return -1;
+      if (!qualA && qualB) return 1;
+    }
     const gamesA = format === "singles" ? (a.singlesPlayed || 0) : (a.doublesPlayed || 0);
     const gamesB = format === "singles" ? (b.singlesPlayed || 0) : (b.doublesPlayed || 0);
     if (gamesA === 0 && gamesB > 0) return 1;
@@ -215,12 +238,15 @@ export function sortLeaderboard(players, format) {
 }
 
 // A player's 1-based rank within the same visible set Rankings itself shows
-// (respects the inactivity/min-games filter and its admin kill switch) — so
-// "#3" on Profile always matches what they'd see by scrolling to Rankings.
-// Returns null if the player themselves is filtered out (e.g. inactive).
+// (respects the inactivity/min-games filter and its admin kill switch, plus
+// the confidence-ranking kill switch) — so "#3" on Profile always matches
+// what they'd see by scrolling to Rankings. Returns null if the player
+// themselves is filtered out (e.g. inactive, or not "High" confidence while
+// that rule is on).
 export function getPlayerRank(players, playerId, format, opts = {}) {
-  const { inactivityDays = 60, minGames = 0, filterEnabled = true } = opts;
-  const visible = (players || []).filter(p => isPlayerActive(p, format, inactivityDays, minGames, filterEnabled));
+  const { inactivityDays = 60, minGames = 0, filterEnabled = true, confidenceFilterEnabled = false } = opts;
+  let visible = (players || []).filter(p => isPlayerActive(p, format, inactivityDays, minGames, filterEnabled));
+  if (confidenceFilterEnabled) visible = visible.filter(p => isPlayerConfidentlyRanked(p, format, true));
   const sorted = sortLeaderboard(visible, format);
   const idx = sorted.findIndex(p => p.id === playerId);
   return idx === -1 ? null : idx + 1;
@@ -1046,7 +1072,16 @@ export function performLogout(setUser, nav) {
   } catch (e) { /* sessionStorage may be unavailable */ }
 
   clearLocalCache();
-  setUser({ myPlayerId: "", guestMode: false, pendingAutoLink: false, verifiedHash: "", isAdmin: false });
+  setUser({
+    myPlayerId: "", guestMode: false, pendingAutoLink: false, verifiedHash: "", isAdmin: false,
+    // Also clear this device's flat appearance defaults. These only exist as
+    // a pre-login preview (the Welcome screen) and a fallback for identities
+    // with nothing of their own to persist to (Admin has no player record).
+    // Left alone, whoever just logged out — Admin especially — leaves their
+    // look behind for the next person, and it can get permanently baked into
+    // a brand-new player's account via the first-login seeding in App.jsx.
+    langId: undefined, modeId: undefined, accentId: undefined, fontId: undefined, zoomLevel: undefined
+  });
   nav("dashboard");
 }
 

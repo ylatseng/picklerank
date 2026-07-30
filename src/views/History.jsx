@@ -376,9 +376,9 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     const t1=m.teamNames?.t1||m.teams?.[0]?.map(getName).join(" & ")||"TBD";
     const t2=m.teamNames?.t2||m.teams?.[1]?.map(getName).join(" & ")||"TBD";
     const winner=m.winnerTeam===0?t1:t2;
-    let txt=`🥒 PickleRank Match\n📅 ${fmtDate(m.date)} · ${m.type}\n📍 ${m.venue||t("local_court")}\n${m.notes ? `📝 ${m.notes}\n` : ""}${t1} vs ${t2}\n`+(m.games||[]).map((g,i)=>`G${i+1}: ${g.a}–${g.b}`).join(" | ");
+    let txt=`🥒 PickleRanks Match\n📅 ${fmtDate(m.date)} · ${m.type}\n📍 ${m.venue||t("local_court")}\n${m.notes ? `📝 ${m.notes}\n` : ""}${t1} vs ${t2}\n`+(m.games||[]).map((g,i)=>`G${i+1}: ${g.a}–${g.b}`).join(" | ");
     txt+=`\n🏆 Winner: ${winner} (${m.team1Wins}–${m.team2Wins} games)`;
-    if(navigator.share) navigator.share({title:"PickleRank Match",text:txt});
+    if(navigator.share) navigator.share({title:"PickleRanks Match",text:txt});
     else { navigator.clipboard.writeText(txt); alert("Copied!"); }
   }
   const selectOpts = sortOptionsAlpha(players.map(p=>({value:p.id, label:p.name})), state.favoredPlayerIds);

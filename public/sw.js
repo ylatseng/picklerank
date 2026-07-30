@@ -55,7 +55,7 @@ self.addEventListener('fetch', (event) => {
         // No cache yet — try network
         return fetch(event.request).catch(() => new Response(
           '<html><body style="font-family:sans-serif;text-align:center;padding:40px">' +
-          '<h2>📶 Offline</h2><p>Please connect to the internet to load PickleRank for the first time.</p>' +
+          '<h2>📶 Offline</h2><p>Please connect to the internet to load PickleRanks for the first time.</p>' +
           '</body></html>',
           { headers: { 'Content-Type': 'text/html' } }
         ));
