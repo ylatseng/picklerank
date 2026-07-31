@@ -251,7 +251,7 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
                     display:"flex", alignItems:"center", gap:3*z,
                     fontSize:11*z, fontWeight:700, color:"#e05050", padding:`${2*z}px 0`
                   }}>
-                  ⏻ {t("logout_btn")}
+                  🚪 {t("logout_btn")}
                 </button>
               )}
             </div>

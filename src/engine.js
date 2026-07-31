@@ -592,7 +592,7 @@ const COLLECTION_FIELDS = ["players", "matches", "trash", "events"];
 // new field to this list, update firestore.rules in the same change AND
 // re-publish the rules in the Firebase console — a code deploy alone does
 // NOT update security rules.
-const SETTINGS_FIELDS = ["savedGroups", "presence", "logoText", "logoData", "adminPass", "leaderboardFormat", "compareIds", "inactivityDays", "minGamesToShow"];
+const SETTINGS_FIELDS = ["savedGroups", "presence", "logoText", "logoData", "adminPass", "leaderboardFormat", "compareIds", "inactivityDays", "minGamesToShow", "rankingsFilterEnabled", "rankingsConfidenceFilterEnabled"];
 
 function subRef(name) {
   return collection(db, "picklerank", DB_DOC_ID, name);

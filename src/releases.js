@@ -1,9 +1,19 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.108";
+export const APP_VERSION = "2.2.109";
 export const APP_UPDATED = "2026-07-29";
 
 export const RELEASES = [
+    {
+    version: "2.2.109",
+    date: "2026-07-29",
+    title: "Fix: Rankings Toggles Weren't Actually Saving; Android Logout Icon; iOS Background Gap",
+    changes: [
+      "🐛 FIX: \"Enable Rankings Filtering\" and \"Rank Only High-Confidence Players\" looked like they saved, but were never actually written to the shared database — only cached on the device that changed them. Logging out (or another admin logging in) would silently revert them to off. Both are now properly persisted and synced everywhere.",
+      "🐛 FIX: The logout icon (⏻) didn't render on Android — most Android fonts don't have a glyph for it. Switched to 🚪, a standard emoji with universal support.",
+      "🐛 FIX: Neither <html> nor <body> ever had an explicit background color, so an unpainted iOS WKWebView canvas (default: solid black) could show through in gaps — most visibly as a black strip below the bottom nav. Added a dark static default plus fixed a broken meta-tag id that was silently preventing the status bar color from syncing to your active theme.",
+    ]
+    },
     {
     version: "2.2.108",
     date: "2026-07-29",

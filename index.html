@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 
     <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#0d2e1a" />
+    <meta id="theme-color-meta" name="theme-color" content="#0d2e1a" />
     <meta name="mobile-web-app-capable" content="yes" />
 
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -28,6 +28,13 @@
       html, body {
         height: 100%;
         margin: 0;
+        /* Neither element is ever given a background elsewhere, so an iOS
+           WKWebView's unpainted canvas (default: solid black) shows through
+           any gap — most visibly in the safe-area strip below the bottom
+           nav. This static default matches the app's dark theme; App.jsx
+           syncs it live to whichever of the 10 themes is actually active
+           once the JS is running. */
+        background: #0d0d0f;
       }
       body {
         /* Prevent bounce on iOS */
