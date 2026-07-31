@@ -1,0 +1,60 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /picklerank/{groupId} {
+
+      // The settings/presence doc. Only these fields are ever meant to be
+      // here — anything else (accentId, activeView, etc.) is a leftover from
+      // an older version and shouldn't be re-introduced.
+      //
+      // ⚠️ KEEP IN SYNC WITH src/engine.js's SETTINGS_FIELDS constant. Adding
+      // a new shared setting to the app requires updating BOTH this list AND
+      // that one, in the same change — and this file must be re-published in
+      // the Firebase console separately from any code deploy, since rules
+      // changes are not part of the app build. Forgetting either half means
+      // the new field silently fails to save, with nothing visible beyond a
+      // console.warn — this exact mismatch was a real, long-running bug.
+      allow read: if true;
+      allow write: if request.resource.data.keys().hasOnly([
+        'savedGroups', 'presence', 'logoText', 'logoData',
+        'adminPass', 'leaderboardFormat', 'compareIds',
+        'inactivityDays', 'minGamesToShow',
+        'rankingsFilterEnabled', 'rankingsConfidenceFilterEnabled'
+      ]);
+
+      match /players/{playerId} {
+        allow read: if true;
+        allow create, update: if request.resource.data.id == playerId
+                               && request.resource.data.name is string;
+        allow delete: if true;
+      }
+
+      match /matches/{matchId} {
+        allow read: if true;
+        allow create, update: if request.resource.data.id == matchId
+                               && request.resource.data.date is string;
+        allow delete: if true;
+      }
+
+      match /trash/{trashId} {
+        allow read: if true;
+        allow create, update: if request.resource.data.id == trashId
+                               && request.resource.data.type in ['player', 'match', 'event'];
+        allow delete: if true;
+      }
+
+      match /events/{eventId} {
+        allow read: if true;
+        allow create, update: if request.resource.data.id == eventId
+                               && request.resource.data.title is string;
+        allow delete: if true;
+      }
+    }
+
+    // Deny everything else by default (anything outside /picklerank/**).
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
