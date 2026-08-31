@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext } from 'react';
 import {
   t, ratingColor, ratingLabel, avatarColor, initials, fmtDate, fmtDelta,
-  isoToDatetimeLocal, K_FACTOR, calcExpected, setLang,
+  lastDayRatingDelta, isoToDatetimeLocal, K_FACTOR, calcExpected, setLang,
   validatePickleballScore, DEFAULT_RATING, WIN_TO_OPTIONS,
   smartName, isLargeZoom, getQuickLogEnabled, toggleQuickLogEnabled
 } from '../engine.js';
@@ -698,7 +698,10 @@ export function LeaderboardRow({player:p,rank,onClick,theme,format,dimmed}) {
   const w = format === "singles" ? p.singlesWins : p.doublesWins;
   const l = format === "singles" ? p.singlesLosses : p.doublesLosses;
   
-  const delta=activeHist?.length >= 2 ? activeRating - (activeHist[activeHist.length-2]?.rating||3) : 0;
+  // Net rating change across this player's most recent day of play in the
+  // active format — not just their last single game — so the +/- lines up
+  // with the Daily Summary rather than showing one isolated match's swing.
+  const delta=lastDayRatingDelta(activeHist);
   const d=fmtDelta(delta);
   
   const isProv = ((activeHist?.length || 1) - 1) < 5;

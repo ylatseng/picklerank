@@ -1,9 +1,24 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.109";
-export const APP_UPDATED = "2026-07-29";
+export const APP_VERSION = "2.2.110";
+export const APP_UPDATED = "2026-08-31";
 
 export const RELEASES = [
+    {
+    version: "2.2.110",
+    date: "2026-08-31",
+    title: "Singles/Doubles Rating Changes Split Everywhere; New H2H Compare Sections; Profile Streak Records",
+    changes: [
+      "🐛 FIX: The Daily / Monthly / Event summaries added up every match's rating change for the period into one per-player number — but a singles result moves your Singles rating and a doubles result moves your Doubles rating, which are separate scales, so that combined figure was meaningless whenever someone played both formats. Each player row now shows a separate S and D rating change, and only for the format(s) they actually played in that period.",
+      "🐛 FIX: Players of the Week / Month rating gain was wrong for anyone who logged both formats in the window. It measured gain as (rating after the last in-window match − rating before the first one); when those two matches were different formats it was literally subtracting a Doubles rating from a Singles one. Gain is now the sum of the player's real per-match rating changes, and the podium shows an S / D breakdown when someone played both.",
+      "✨ IMPROVED: The Rankings +/- figure now shows your net rating change across your most recent day of play, not just the swing from your single last game — so it matches what the Daily Summary shows.",
+      "✨ NEW: Profile has a 🔥 Personal Records card (right below the Win% row) — your longest all-time winning streak and longest losing streak, shown Overall and separately for Doubles and Singles.",
+      "✨ NEW: H2H Compare — 📊 All-Time Records section: for every player in the matchup, career rating change (start → now), peak rating, and longest win / loss / current streak in the selected format. Shows even if the two have never played each other.",
+      "✨ NEW: H2H Compare — ⚔️ In This Matchup section: net rating each player has gained or lost from these specific meetings, game-level W-L (not just match count), average winning margin for each side, and the biggest-blowout and closest-game scores.",
+      "✨ NEW: H2H Compare — 📈 Rating Gap Over Meetings chart: the rating gap between the two sides at the time of each past meeting, oldest to newest, with every dot coloured by who actually won (so upsets stand out), plus whether the gap has widened or narrowed and how many meetings were upsets.",
+      "✨ IMPROVED: Every card on the H2H Compare screen is now collapsible, matching the arrow-toggle style used across the rest of the app.",
+    ]
+    },
     {
     version: "2.2.109",
     date: "2026-07-29",

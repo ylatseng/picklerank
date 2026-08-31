@@ -378,13 +378,21 @@ export function computeStats(players = [], matches = []) {
       if ((won && streakType==="W") || (!won && streakType==="L")) streak++; else break;
     }
 
-    let longestWinStreak = 0, tempWStreak = 0;
-    my.forEach(m => {
-      const won = m.teams[m.winnerTeam]?.includes(p.id);
-      if (won) { tempWStreak++; if (tempWStreak > longestWinStreak) longestWinStreak = tempWStreak; } 
-      else { tempWStreak = 0; }
-    });
-    
+    // Longest win / loss streaks — computed overall and per format. `my`,
+    // `mySingles`, and `myDoubles` are already in chronological order, so a
+    // single forward pass per list is enough.
+    const longestStreaks = arr => {
+      let lw = 0, ll = 0, cw = 0, cl = 0;
+      arr.forEach(m => {
+        if (m.teams[m.winnerTeam]?.includes(p.id)) { cw++; cl = 0; if (cw > lw) lw = cw; }
+        else { cl++; cw = 0; if (cl > ll) ll = cl; }
+      });
+      return { win: lw, loss: ll };
+    };
+    const streaksOverall = longestStreaks(my);
+    const streaksSingles = longestStreaks(mySingles);
+    const streaksDoubles = longestStreaks(myDoubles);
+
     let bestWinDelta = 0, bestWinMatch = null;
     const teammateStats = {}, opponentStats = {}; 
 
@@ -485,7 +493,10 @@ export function computeStats(players = [], matches = []) {
       singlesConfidence, doublesConfidence, overallConfidence,
       lastMatchDate: my.length ? my[my.length-1]?.date : null,
       lastSinglesDate, lastDoublesDate,
-      streak: streak || 0, streakType: streakType || null, longestWinStreak: longestWinStreak || 0, 
+      streak: streak || 0, streakType: streakType || null,
+      longestWinStreak: streaksOverall.win || 0, longestLossStreak: streaksOverall.loss || 0,
+      longestWinStreakSingles: streaksSingles.win || 0, longestLossStreakSingles: streaksSingles.loss || 0,
+      longestWinStreakDoubles: streaksDoubles.win || 0, longestLossStreakDoubles: streaksDoubles.loss || 0,
       bestWinDelta: bestWinDelta || 0, bestWinMatch: bestWinMatch || null,
       bestPartner, bestPartnerWinPct, bestPartnerRecord, worstPartner, worstPartnerWinPct, worstPartnerRecord,
       nemesis, nemesisWinPct, nemesisRecord, easyTarget, easyTargetWinPct, easyTargetRecord
@@ -1253,13 +1264,24 @@ export function groupMatchesIntoEvents(matches, players) {
 
     // Per-player W/L, net rating delta, and point differential across the event
     const record = {};
-    const touch = id => (record[id] = record[id] || { wins: 0, losses: 0, ratingDelta: 0, pointsFor: 0, pointsAgainst: 0 });
+    const touch = id => (record[id] = record[id] || { wins: 0, losses: 0, ratingDelta: 0, singlesDelta: 0, doublesDelta: 0, singlesPlayed: 0, doublesPlayed: 0, pointsFor: 0, pointsAgainst: 0 });
     sortedMatches.forEach(m => {
       if (m.winnerTeam == null || !m.teams) return;
       const loseIdx = m.winnerTeam === 0 ? 1 : 0;
+      const isSingles = m.type === "singles";
       (m.teams[m.winnerTeam] || []).forEach(pid => { if (pid) touch(pid).wins++; });
       (m.teams[loseIdx] || []).forEach(pid => { if (pid) touch(pid).losses++; });
-      Object.entries(m.ratingDeltas || {}).forEach(([pid, d]) => { touch(pid).ratingDelta += d; });
+      [...(m.teams[0] || []), ...(m.teams[1] || [])].forEach(pid => {
+        if (!pid) return;
+        if (isSingles) touch(pid).singlesPlayed++; else touch(pid).doublesPlayed++;
+      });
+      // Singles deltas move ratingSingles, doubles deltas move ratingDoubles —
+      // two separate scales — so they're accumulated apart and surfaced as
+      // distinct S / D figures, never summed into one combined number.
+      Object.entries(m.ratingDeltas || {}).forEach(([pid, d]) => {
+        touch(pid).ratingDelta += d;
+        if (isSingles) touch(pid).singlesDelta += d; else touch(pid).doublesDelta += d;
+      });
       (m.games || []).forEach(gm => {
         (m.teams[0] || []).forEach(pid => { if (pid) { touch(pid).pointsFor += gm.a || 0; touch(pid).pointsAgainst += gm.b || 0; } });
         (m.teams[1] || []).forEach(pid => { if (pid) { touch(pid).pointsFor += gm.b || 0; touch(pid).pointsAgainst += gm.a || 0; } });
@@ -1390,12 +1412,13 @@ export const POW_MIN_WINDOW_GAMES   = 2;
 // passing — they only change when something is actually added within the
 // window, and reset cleanly when the window rolls over (new month / week).
 //
-// For a past (non-current) window, "current rating" is meaningless as the
-// end-of-window rating — a player's rating today reflects everything that's
-// happened since, not just what happened in that specific past window. So
-// the end rating here is reconstructed from the last in-window match's own
-// stored ratingSnaps + ratingDeltas (its rating immediately after that
-// match was played), not the player's live rating.
+// "Gain" is the sum of the player's own per-match rating changes (ratingDeltas)
+// for their in-window matches — never (end snapshot − start snapshot). A
+// player who mixes singles and doubles in one window has two ratings on two
+// separate scales, so a snapshot difference across formats is meaningless;
+// summing the stored per-match deltas is scale-safe and also splits cleanly
+// into an S / D breakdown. It's likewise unaffected by anything that happened
+// to their live rating after the window closed.
 function computeRatingGainers(players, matches, windowStart, windowEnd, minWindowGames) {
   const windowMatches = matches.filter(m => {
     if (!m.date) return false;
@@ -1418,13 +1441,18 @@ function computeRatingGainers(players, matches, windowStart, windowEnd, minWindo
     if ((p.gamesPlayed || 0) < POTM_MIN_TOTAL_GAMES) return null;
     if (playerMatches.length < minWindowGames) return null;
 
-    const earliest = playerMatches[0];
-    const latest = playerMatches[playerMatches.length - 1];
-    const startRating = earliest.ratingSnaps?.[p.id] ?? p.ratingDoubles ?? 3;
-    const endRating = (latest.ratingSnaps?.[p.id] ?? startRating) + (latest.ratingDeltas?.[p.id] ?? 0);
-    const gain = endRating - startRating;
+    // Sum each in-window match's own rating change for this player, kept split
+    // by format so the card can show an S / D breakdown. The rank metric is
+    // the combined total — total rating points earned across all their play.
+    let singlesGain = 0, doublesGain = 0, singlesPlayed = 0, doublesPlayed = 0;
+    playerMatches.forEach(m => {
+      const d = m.ratingDeltas?.[p.id] ?? 0;
+      if (m.type === "singles") { singlesGain += d; singlesPlayed++; }
+      else                      { doublesGain += d; doublesPlayed++; }
+    });
+    const gain = singlesGain + doublesGain;
     const wins = playerMatches.filter(m => m.teams[m.winnerTeam].includes(p.id)).length;
-    return { id: p.id, name: p.name, gain, wins, played: playerMatches.length, endRating };
+    return { id: p.id, name: p.name, gain, singlesGain, doublesGain, singlesPlayed, doublesPlayed, wins, played: playerMatches.length };
   }).filter(Boolean).sort((a, b) => b.gain - a.gain).slice(0, 5);
 }
 
@@ -1505,6 +1533,27 @@ export function getRatingExtremes(ratingHistory = []) {
     if (h.rating < low.rating) low = h;
   }
   return { high, low };
+}
+
+// ─── Feature: Last-Day Rating Change ──────────────────────────────────────────
+// Net rating movement across a player's most recent day of activity in one
+// discipline. `history` is [{rating, date}, ...] chronological, with entry 0
+// the starting/base rating and one entry appended per match. Used by the
+// Rankings rows so the +/- figure reflects "how far did they move on their
+// last playing day", not just the single most recent game.
+export function lastDayRatingDelta(history = []) {
+  if (!history || history.length < 2) return 0;
+  const last = history[history.length - 1];
+  const lastDay = toYYYYMMDD(new Date(last.date));
+  // Walk back to the newest entry that lands on an earlier calendar day — its
+  // rating is what the player carried into that final day. If every entry is
+  // on the same day (e.g. joined and played all on day one), fall back to the
+  // starting entry.
+  let startRating = history[0].rating;
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (toYYYYMMDD(new Date(history[i].date)) !== lastDay) { startRating = history[i].rating; break; }
+  }
+  return last.rating - startRating;
 }
 
 // ─── Feature: Rematch Detector ────────────────────────────────────────────────

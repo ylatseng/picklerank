@@ -307,6 +307,32 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
         </div>
       </CollapsibleSec>
 
+      {/* ── PERSONAL RECORDS — longest win / loss streaks, overall + per
+          format. Sits right under the Profile card's Win% row. ──────────── */}
+      {gamesPlayed > 0 && (
+        <CollapsibleSec title={t("personal_records_sec") || "🔥 Personal Records"} theme={theme} defaultOpen={false}>
+          <div style={{fontSize:11*z, color:theme.sub, marginBottom:12*z}}>
+            {t("personal_records_desc") || "Longest runs of consecutive match wins and losses, all-time."}
+          </div>
+          <div style={{display:"grid", gridTemplateColumns:"1fr auto auto", columnGap:16*z, rowGap:10*z, alignItems:"center"}}>
+            <span/>
+            <span style={{fontSize:10*z, color:theme.sub, fontWeight:700, textAlign:"right", textTransform:"uppercase", letterSpacing:"0.4px"}}>🔥 {t("longest_win_streak_lbl") || "Win"}</span>
+            <span style={{fontSize:10*z, color:theme.sub, fontWeight:700, textAlign:"right", textTransform:"uppercase", letterSpacing:"0.4px"}}>🧊 {t("longest_loss_streak_lbl") || "Loss"}</span>
+            {[
+              { key:"o", label:t("record_overall_lbl") || "Overall", show:true, w:p.longestWinStreak||0, l:p.longestLossStreak||0 },
+              { key:"d", label:t("overview_doubles") || "Doubles", show:(p.doublesPlayed||0) > 0, w:p.longestWinStreakDoubles||0, l:p.longestLossStreakDoubles||0 },
+              { key:"s", label:t("overview_singles") || "Singles", show:(p.singlesPlayed||0) > 0, w:p.longestWinStreakSingles||0, l:p.longestLossStreakSingles||0 },
+            ].filter(r => r.show).map(r => (
+              <React.Fragment key={r.key}>
+                <span style={{fontSize:12*z, color:theme.text, fontWeight:600, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{r.label}</span>
+                <span style={{fontSize:16*z, fontWeight:800, color:"#50c878", textAlign:"right", fontVariantNumeric:"tabular-nums"}}>{r.w}</span>
+                <span style={{fontSize:16*z, fontWeight:800, color:"#e05050", textAlign:"right", fontVariantNumeric:"tabular-nums"}}>{r.l}</span>
+              </React.Fragment>
+            ))}
+          </div>
+        </CollapsibleSec>
+      )}
+
       {/* ── YOUR RANK — only meaningful on your own profile ──────────────── */}
       {isOwnProfile && (
         <CollapsibleSec title={t("your_rank_sec")||"🏆 Your Rank"} theme={theme}>

@@ -63,23 +63,44 @@ function SummaryCard({ summary, theme, z }) {
       </div>
       <div style={{ display: "flex", flexDirection: "column" }}>
         {summary.playerRows.map(row => {
-          const delta = fmtDelta(row.ratingDelta || 0);
+          // Singles and doubles rating changes live on separate scales, so
+          // they're shown as their own S / D lines — only the format(s) the
+          // player actually played in this period appear. Older callers that
+          // only carry a combined ratingDelta fall back to a single figure.
+          const playedS = (row.singlesPlayed || 0) > 0;
+          const playedD = (row.doublesPlayed || 0) > 0;
+          const sDelta = fmtDelta(row.singlesDelta || 0);
+          const dDelta = fmtDelta(row.doublesDelta || 0);
+          const legacy = !playedS && !playedD && (row.ratingDelta || 0) !== 0;
+          const legacyDelta = fmtDelta(row.ratingDelta || 0);
           return (
             <div key={row.pid} style={{
-              display: "flex", justifyContent: "space-between", alignItems: "center",
-              padding: `${8*z}px 0`, borderBottom: `1px solid ${theme.border}`
+              display: "flex", justifyContent: "space-between", alignItems: "flex-start",
+              padding: `${8*z}px 0`, borderBottom: `1px solid ${theme.border}`, gap: 10*z
             }}>
-              <span style={{ fontSize: 14*z, color: theme.text }}>{row.name}</span>
-              <div style={{ display: "flex", alignItems: "center", gap: 10*z }}>
+              <span style={{ fontSize: 14*z, color: theme.text, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.name}</span>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2*z, flexShrink: 0 }}>
                 <span style={{
                   fontSize: 13*z, fontWeight: 700,
                   color: row.wins >= row.losses ? "#50c878" : "#e05050"
                 }}>
                   {row.wins}-{row.losses}
                 </span>
-                <span style={{ fontSize: 11*z, fontWeight: 700, color: delta.color, minWidth: 52*z, textAlign: "right" }}>
-                  {delta.text}
-                </span>
+                {playedS && (
+                  <span style={{ fontSize: 11*z, fontWeight: 700, color: sDelta.color, whiteSpace: "nowrap" }}
+                    title={t("overview_singles") || "Singles"}>
+                    <span style={{ color: theme.sub, fontWeight: 700 }}>S </span>{sDelta.text}
+                  </span>
+                )}
+                {playedD && (
+                  <span style={{ fontSize: 11*z, fontWeight: 700, color: dDelta.color, whiteSpace: "nowrap" }}
+                    title={t("overview_doubles") || "Doubles"}>
+                    <span style={{ color: theme.sub, fontWeight: 700 }}>D </span>{dDelta.text}
+                  </span>
+                )}
+                {legacy && (
+                  <span style={{ fontSize: 11*z, fontWeight: 700, color: legacyDelta.color }}>{legacyDelta.text}</span>
+                )}
               </div>
             </div>
           );
@@ -260,26 +281,28 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     if (!matchList || matchList.length === 0) return null;
     const totalGames = matchList.reduce((sum, m) => sum + (m.games?.length || 0), 0);
 
-    const record = {}; // playerId -> {wins, losses, ratingDelta}
+    const record = {}; // playerId -> {wins, losses, ratingDelta, singles/doubles splits}
+    const touch = pid => (record[pid] = record[pid] || {
+      wins: 0, losses: 0, ratingDelta: 0,
+      singlesDelta: 0, doublesDelta: 0, singlesPlayed: 0, doublesPlayed: 0,
+    });
     matchList.forEach(m => {
       if (m.winnerTeam == null || !m.teams) return;
       const loseIdx = m.winnerTeam === 0 ? 1 : 0;
-      (m.teams[m.winnerTeam] || []).forEach(pid => {
+      const isSingles = m.type === "singles";
+      (m.teams[m.winnerTeam] || []).forEach(pid => { if (pid) touch(pid).wins++; });
+      (m.teams[loseIdx] || []).forEach(pid => { if (pid) touch(pid).losses++; });
+      [...(m.teams[0] || []), ...(m.teams[1] || [])].forEach(pid => {
         if (!pid) return;
-        record[pid] = record[pid] || { wins: 0, losses: 0, ratingDelta: 0 };
-        record[pid].wins++;
+        if (isSingles) touch(pid).singlesPlayed++; else touch(pid).doublesPlayed++;
       });
-      (m.teams[loseIdx] || []).forEach(pid => {
-        if (!pid) return;
-        record[pid] = record[pid] || { wins: 0, losses: 0, ratingDelta: 0 };
-        record[pid].losses++;
-      });
-      // ratingDeltas is computed once per match by the replay engine and
-      // attached to the match object — summing it across matches gives each
-      // player's net rating change over the period.
+      // ratingDeltas is computed once per match by the replay engine. A
+      // singles match moves ratingSingles; a doubles match moves ratingDoubles
+      // — different scales — so the two are accumulated separately and shown
+      // as distinct S / D changes rather than summed into one number.
       Object.entries(m.ratingDeltas || {}).forEach(([pid, delta]) => {
-        record[pid] = record[pid] || { wins: 0, losses: 0, ratingDelta: 0 };
-        record[pid].ratingDelta += delta;
+        touch(pid).ratingDelta += delta;
+        if (isSingles) touch(pid).singlesDelta += delta; else touch(pid).doublesDelta += delta;
       });
     });
     const playerRows = Object.entries(record)

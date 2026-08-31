@@ -126,6 +126,16 @@ export default function Dashboard({players, rawStats, state, matches, nav, theme
                   <div style={{fontSize:13*z, fontWeight:800, color: p.gain >= 0 ? "#50c878" : "#e05050", marginTop:4*z}}>
                     {p.gain >= 0 ? "+" : ""}{p.gain.toFixed(3)}
                   </div>
+                  {/* S / D split — only when this player logged both formats
+                      in the window, since the combined total mixes two
+                      separate rating scales. */}
+                  {(p.singlesPlayed > 0 && p.doublesPlayed > 0) && (
+                    <div style={{fontSize:9*z, color:theme.sub, marginTop:2*z, fontWeight:600, whiteSpace:"nowrap"}}>
+                      <span title={t("overview_singles")||"Singles"}>S {p.singlesGain >= 0 ? "+" : ""}{p.singlesGain.toFixed(2)}</span>
+                      {" · "}
+                      <span title={t("overview_doubles")||"Doubles"}>D {p.doublesGain >= 0 ? "+" : ""}{p.doublesGain.toFixed(2)}</span>
+                    </div>
+                  )}
                   <div style={{fontSize:10*z, color:theme.sub, marginTop:3*z, fontWeight:600}}>
                     {p.played}G · {p.wins}W
                   </div>

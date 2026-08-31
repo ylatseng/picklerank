@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { t, calcExpected, ratingColor, ratingLabel, fmtDate, sortOptionsAlpha, initials } from '../engine.js';
+import { t, calcExpected, ratingColor, ratingLabel, fmtDate, fmtDelta, sortOptionsAlpha, initials, getRatingExtremes } from '../engine.js';
 import { makeS } from '../styles.js';
-import { Sec, Sel, PlayerPicker, Avatar, Err } from '../components/Shared.jsx';
+import { CollapsibleSec, Sel, PlayerPicker, Avatar, Err } from '../components/Shared.jsx';
 import { MatchesSubNav } from '../components/Navigation.jsx';
 import { dynamicKFactor } from '../engine.js';
 
@@ -101,7 +101,7 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
     <div style={S.view}>
       <MatchesSubNav active="compare" nav={nav} theme={theme} />
       
-      <Sec title={t("compare_sub")} theme={theme}>
+      <CollapsibleSec title={t("compare_sub")} theme={theme}>
         <div style={S.toggle}>
           {[
             { id: "singles", label: t("overview_singles") },
@@ -140,11 +140,11 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
         )}
         
         {hasDupes && <div style={{marginTop:12*z}}><Err msg={t("err_duplicate")} theme={theme}/></div>}
-      </Sec>
+      </CollapsibleSec>
 
       {isReady && h2h && (
         <>
-          <Sec title={t("match_predictor")} theme={theme}>
+          <CollapsibleSec title={t("match_predictor")} theme={theme}>
             {h2h && h2h.total > 0 && (
               <div style={{fontSize:10*(theme.zoom||1), color:theme.sub, marginBottom:8*(theme.zoom||1), fontStyle:"italic"}}>
                 {t("predictor_blended")||`Blended: ELO rating ${((1-Math.min(h2h.total/10,0.6))*100).toFixed(0)}% + H2H record (${h2h.total} matches) ${(Math.min(h2h.total/10,0.6)*100).toFixed(0)}%`}
@@ -168,7 +168,7 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
                 </div>
               </div>
             </div>
-          </Sec>
+          </CollapsibleSec>
 
           {/* ── Rating Trajectory Overlay ─────────────────────────────── */}
           {(() => {
@@ -190,7 +190,7 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
               return <path d={d} stroke={color} strokeWidth="2" fill="none" strokeLinejoin="round"/>;
             };
             return (
-              <Sec title={t("rating_trajectory_sec")||"Rating Trajectory"} theme={theme}>
+              <CollapsibleSec title={t("rating_trajectory_sec")||"Rating Trajectory"} theme={theme}>
                 <div style={{fontSize:11*z,color:theme.sub,marginBottom:8*z}}>
                   {t("overview_doubles")||format} {t("rating_history_sec")||"trend overlay"}
                 </div>
@@ -210,11 +210,196 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
                   <span>{t("spark_start")||"Start"}</span>
                   <span>{t("spark_now")||"Now"}</span>
                 </div>
-              </Sec>
+              </CollapsibleSec>
             );
           })()}
 
-          <Sec title={`${t("compare")} (${h2h.total})`} theme={theme}>
+          {/* ── All-Time Records — career rating movement + longest streaks
+              for every player in the matchup, in the selected format. Shown
+              even with zero head-to-head meetings. ─────────────────────── */}
+          {(() => {
+            const involved = format === "singles"
+              ? [{ pl: p1, side: "t1" }, { pl: p2, side: "t2" }]
+              : [{ pl: p1, side: "t1" }, { pl: p3, side: "t1" }, { pl: p2, side: "t2" }, { pl: p4, side: "t2" }];
+            if (involved.some(x => !x.pl)) return null;
+            const col = s => (s === "t1" ? "#50c878" : "#40a0e0");
+            const histKey = format === "singles" ? "ratingHistorySingles" : "ratingHistoryDoubles";
+            const wsKey = format === "singles" ? "longestWinStreakSingles" : "longestWinStreakDoubles";
+            const lsKey = format === "singles" ? "longestLossStreakSingles" : "longestLossStreakDoubles";
+            // Current streak, scoped to the selected format (computeStats only
+            // carries an all-formats-combined streak).
+            const fmtCurStreak = pid => {
+              const mine = matches
+                .filter(m => m.type === format && m.teams?.flat().includes(pid))
+                .sort((a, b) => new Date(a.date) - new Date(b.date));
+              let s = 0, ty = null;
+              for (let i = mine.length - 1; i >= 0; i--) {
+                const won = mine[i].teams[mine[i].winnerTeam]?.includes(pid);
+                if (ty === null) ty = won ? "W" : "L";
+                if ((won && ty === "W") || (!won && ty === "L")) s++; else break;
+              }
+              return s ? `${s}${ty}` : "—";
+            };
+            return (
+              <CollapsibleSec title={t("compare_records_sec") || "📊 All-Time Records"} theme={theme}>
+                <div style={{fontSize:10*z, color:theme.sub, marginBottom:10*z}}>
+                  {(format === "singles" ? t("overview_singles") : t("overview_doubles"))} · {t("compare_records_desc") || "career rating change & longest streaks"}
+                </div>
+                {involved.map(({ pl, side }) => {
+                  const hist = (pl[histKey] || []).map(e => (typeof e === "object" ? e : { rating: e, date: null }));
+                  const start = hist.length ? hist[0].rating : 3;
+                  const now = format === "singles" ? (pl.ratingSingles || 3) : (pl.ratingDoubles || 3);
+                  const cd = fmtDelta(now - start);
+                  const ext = getRatingExtremes(hist);
+                  return (
+                    <div key={pl.id} style={{display:"flex", alignItems:"center", gap:8*z, padding:`${8*z}px 0`, borderBottom:`1px solid ${theme.border}`}}>
+                      <div style={{width:3*z, alignSelf:"stretch", borderRadius:2*z, background:col(side), flexShrink:0}}/>
+                      <div style={{flex:1, minWidth:0}}>
+                        <div style={{fontSize:12*z, fontWeight:700, color:theme.text, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{pl.name}</div>
+                        <div style={{fontSize:10*z, color:theme.sub, marginTop:2*z}}>
+                          {start.toFixed(2)} → <strong style={{color:theme.text}}>{now.toFixed(2)}</strong>
+                          {ext && <> · {t("spark_peak") || "Peak"} {ext.high.rating.toFixed(2)}</>}
+                        </div>
+                      </div>
+                      <div style={{textAlign:"right", flexShrink:0}}>
+                        <div style={{fontSize:12*z, fontWeight:800, color:cd.color}}>{cd.text}</div>
+                        <div style={{fontSize:10*z, color:theme.sub, marginTop:2*z, whiteSpace:"nowrap"}}>
+                          🔥{pl[wsKey] || 0} · 🧊{pl[lsKey] || 0} · {fmtCurStreak(pl.id)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </CollapsibleSec>
+            );
+          })()}
+
+          {/* ── In This Matchup — head-to-head-only extras: net rating swing
+              from these meetings, games record + winning margins, rating-gap
+              trend, biggest / closest game. ──────────────────────────────── */}
+          {h2h.total > 0 && (() => {
+            const swing = {};
+            let t1GameW = 0, t1GameL = 0;
+            let t1MarginSum = 0, t1MarginN = 0, t2MarginSum = 0, t2MarginN = 0;
+            let blowout = null, closest = null;
+            h2h.matches.forEach(m => {
+              const isT1Team0 = m.teams[0].includes(t1p1);
+              m.teams.flat().forEach(pid => { swing[pid] = (swing[pid] || 0) + (m.ratingDeltas?.[pid] ?? 0); });
+              (m.games || []).forEach(g => {
+                const a = parseInt(g.a), b = parseInt(g.b);
+                if (isNaN(a) || isNaN(b)) return;
+                const t1Pts = isT1Team0 ? a : b;
+                const t2Pts = isT1Team0 ? b : a;
+                const margin = Math.abs(t1Pts - t2Pts);
+                if (t1Pts > t2Pts) { t1GameW++; t1MarginSum += margin; t1MarginN++; }
+                else { t1GameL++; t2MarginSum += margin; t2MarginN++; }
+                const snap = { margin, t1: t1Pts, t2: t2Pts };
+                if (!blowout || margin > blowout.margin) blowout = snap;
+                if (!closest || margin < closest.margin) closest = snap;
+              });
+            });
+            const col = s => (s === "t1" ? "#50c878" : "#40a0e0");
+            const swingRows = format === "singles"
+              ? [[t1p1, "t1"], [t2p1, "t2"]]
+              : [[t1p1, "t1"], [t1p2, "t1"], [t2p1, "t2"], [t2p2, "t2"]];
+            return (
+              <CollapsibleSec title={t("compare_matchup_sec") || "⚔️ In This Matchup"} theme={theme}>
+                <div style={{fontSize:10*z, color:theme.sub, fontWeight:700, textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:6*z}}>
+                  {t("compare_swing_lbl") || "Net rating from these meetings"}
+                </div>
+                <div style={{display:"flex", flexWrap:"wrap", gap:8*z, marginBottom:14*z}}>
+                  {swingRows.map(([pid, side]) => {
+                    const d = fmtDelta(swing[pid] || 0);
+                    return (
+                      <div key={pid} style={{flex:"1 1 40%", minWidth:0, background:theme.bg, border:`1px solid ${theme.border}`, borderLeft:`3px solid ${col(side)}`, borderRadius:8*z, padding:`${6*z}px ${8*z}px`}}>
+                        <div style={{fontSize:10*z, color:theme.sub, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{getName(pid)}</div>
+                        <div style={{fontSize:13*z, fontWeight:800, color:d.color}}>{d.text}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={{textAlign:"center", marginBottom:12*z}}>
+                  <div style={{fontSize:15*z, fontWeight:800}}>
+                    <span style={{color:"#50c878"}}>{t1GameW}</span>
+                    <span style={{color:theme.sub, fontSize:12*z}}> – </span>
+                    <span style={{color:"#40a0e0"}}>{t1GameL}</span>
+                  </div>
+                  <div style={{fontSize:10*z, color:theme.sub}}>{t("compare_games_lbl") || "Games won"}</div>
+                  {(t1MarginN > 0 || t2MarginN > 0) && (
+                    <div style={{fontSize:10*z, color:theme.sub, marginTop:2*z}}>
+                      {(t("compare_avg_win_margin") || "avg win margin")}: <span style={{color:"#50c878"}}>+{t1MarginN ? (t1MarginSum/t1MarginN).toFixed(1) : "0"}</span> · <span style={{color:"#40a0e0"}}>+{t2MarginN ? (t2MarginSum/t2MarginN).toFixed(1) : "0"}</span>
+                    </div>
+                  )}
+                </div>
+
+                {blowout && closest && (
+                  <div style={{display:"flex", gap:14*z, fontSize:10*z, color:theme.sub}}>
+                    <span>💥 {t("compare_blowout") || "Biggest"}: {blowout.t1}–{blowout.t2}</span>
+                    <span>🤏 {t("compare_closest") || "Closest"}: {closest.t1}–{closest.t2}</span>
+                  </div>
+                )}
+              </CollapsibleSec>
+            );
+          })()}
+
+          {/* ── Rating Gap Over Meetings — the skill gap between the two sides
+              at the time of each past meeting, oldest → newest. Above the
+              centre line favours T1, below favours T2; each dot is coloured by
+              who actually won that meeting, so upsets stand out. ─────────── */}
+          {h2h.total >= 2 && (() => {
+            const t1Ids = format === "singles" ? [t1p1] : [t1p1, t1p2];
+            const t2Ids = format === "singles" ? [t2p1] : [t2p1, t2p2];
+            const avgSnap = (m, sideIds) => {
+              const v = sideIds.map(id => m.ratingSnaps?.[id]).filter(Number.isFinite);
+              return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null;
+            };
+            const pts = [...h2h.matches].reverse().map(m => {
+              const a = avgSnap(m, t1Ids), b = avgSnap(m, t2Ids);
+              return (a != null && b != null) ? { gap: a - b, t1won: m.t1won } : null;
+            }).filter(Boolean);
+            if (pts.length < 2) return null;
+
+            const W = 300, H = 96, padY = 10;
+            const maxAbs = Math.max(0.15, ...pts.map(p => Math.abs(p.gap))) * 1.1;
+            const midY = H / 2;
+            const toX = i => (i / (pts.length - 1)) * W;
+            const toY = g => midY - Math.max(-1, Math.min(1, g / maxAbs)) * (midY - padY);
+            const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${toX(i).toFixed(1)},${toY(p.gap).toFixed(1)}`).join(" ");
+            const first = pts[0].gap, last = pts[pts.length - 1].gap;
+            const widened = Math.abs(last) > Math.abs(first);
+            const upsets = pts.filter(p => (p.gap > 0.001 && !p.t1won) || (p.gap < -0.001 && p.t1won)).length;
+
+            return (
+              <CollapsibleSec title={t("compare_gap_chart_sec") || "📈 Rating Gap Over Meetings"} theme={theme}>
+                <div style={{fontSize:10*z, color:theme.sub, marginBottom:8*z, lineHeight:1.4}}>
+                  {(t("compare_gap_chart_desc") || "Skill gap at each meeting · above the line favours {t1}, below favours {t2} · dot colour = winner")
+                    .replace("{t1}", t1Name).replace("{t2}", t2Name)}
+                </div>
+                <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{display:"block", overflow:"visible"}}>
+                  <rect x="0" y="0" width={W} height={midY} fill="#50c878" opacity="0.06"/>
+                  <rect x="0" y={midY} width={W} height={midY} fill="#40a0e0" opacity="0.06"/>
+                  <line x1="0" y1={midY} x2={W} y2={midY} stroke={theme.border} strokeWidth="1" strokeDasharray="3 3"/>
+                  <path d={linePath} stroke={theme.sub} strokeWidth="1.5" fill="none" strokeLinejoin="round"/>
+                  {pts.map((p, i) => (
+                    <circle key={i} cx={toX(i)} cy={toY(p.gap)} r="3.5"
+                      fill={p.t1won ? "#50c878" : "#40a0e0"} stroke={theme.bg} strokeWidth="1"/>
+                  ))}
+                </svg>
+                <div style={{display:"flex", justifyContent:"space-between", fontSize:10*z, color:theme.sub, marginTop:4*z}}>
+                  <span>{t("compare_gap_first") || "first meeting"}: <strong style={{color: first >= 0 ? "#50c878" : "#40a0e0"}}>{first >= 0 ? "+" : ""}{first.toFixed(2)}</strong></span>
+                  <span>{t("spark_now") || "now"}: <strong style={{color: last >= 0 ? "#50c878" : "#40a0e0"}}>{last >= 0 ? "+" : ""}{last.toFixed(2)}</strong></span>
+                </div>
+                <div style={{fontSize:11*z, color:theme.sub, marginTop:8*z, lineHeight:1.4}}>
+                  {widened ? (t("compare_gap_widening_full") || "The skill gap has widened over these meetings.")
+                           : (t("compare_gap_closing_full") || "The skill gap has narrowed over these meetings.")}
+                  {upsets > 0 && ` ${(t("compare_gap_upsets") || "{n} of {total} were upsets — the lower-rated side won.").replace("{n}", upsets).replace("{total}", pts.length)}`}
+                </div>
+              </CollapsibleSec>
+            );
+          })()}
+
+          <CollapsibleSec title={`${t("compare")} (${h2h.total})`} theme={theme}>
             {h2h.total===0?<div style={{color:theme.sub,fontSize:13*z,textAlign:"center",padding:"12px 0"}}>{t("no_matches")}</div>:(
               <>
                 {/* W/L Bar */}
@@ -309,7 +494,7 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
                 })}
               </>
             )}
-          </Sec>
+          </CollapsibleSec>
         </>
       )}
     </div>
