@@ -106,8 +106,11 @@ export function LogMatch({state,players,set,nav,theme,user,showUndo}) {
       isoDate = new Date().toISOString();
     }
     
+    const savedTeamNames = type === "doubles"
+      ? { t1: (tnames?.t1 || "").trim() || null, t2: (tnames?.t2 || "").trim() || null }
+      : { t1: null, t2: null };
     const match={id:genId(),type,date:isoDate,teams:[teams[0].filter(Boolean),teams[1].filter(Boolean)],winnerTeam,
-      games:parsedGames,teamNames:{t1:null,t2:null},winTo,winBy,
+      games:parsedGames,teamNames:savedTeamNames,winTo,winBy,
       team1Wins:t1w,team2Wins:t2w,venue:venue.trim()||null, notes:notes.trim()||null, loggedBy: user?.myPlayerId || "guest"};
 
     const newMatchArray = [...(state.matches||[]), match];

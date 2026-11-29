@@ -43,10 +43,15 @@ export function installDebugCapture() {
   if (installed) return;
   installed = true;
 
+  const isExtensionError = (src) =>
+    typeof src === "string" && /^(chrome|moz|safari)-extension:\/\//.test(src);
+
   window.addEventListener("error", (e) => {
+    if (isExtensionError(e.filename) || isExtensionError(e.error?.stack)) return;
     logDebugEvent("error", `${e.message} (${e.filename ? e.filename.split("/").pop() : "?"}:${e.lineno || "?"})`);
   });
   window.addEventListener("unhandledrejection", (e) => {
+    if (isExtensionError(e.reason?.stack)) return;
     logDebugEvent("error", `Unhandled promise rejection: ${safeStringify(e.reason)}`);
   });
 

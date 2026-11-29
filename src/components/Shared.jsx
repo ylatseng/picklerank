@@ -365,6 +365,11 @@ export function MatchCard({match:m, players, theme, isAdmin, onEdit, onDelete, h
                 {name}
               </div>
             ))}
+            {m.teamNames?.t1 && m.teams?.[0]?.length > 0 && (
+              <div style={{fontSize: 11*z, color: theme.sub, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"}}>
+                {m.teams[0].map(getName).join(" & ")}
+              </div>
+            )}
           </div>
           <div style={{display: "flex", gap: gamePillGap, flexShrink: 0, overflowX: "auto", maxWidth: "60%"}}>
             {(m.games||[]).map((g, i) => (
@@ -386,6 +391,11 @@ export function MatchCard({match:m, players, theme, isAdmin, onEdit, onDelete, h
                 {name}
               </div>
             ))}
+            {m.teamNames?.t2 && m.teams?.[1]?.length > 0 && (
+              <div style={{fontSize: 11*z, color: theme.sub, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"}}>
+                {m.teams[1].map(getName).join(" & ")}
+              </div>
+            )}
           </div>
           <div style={{display: "flex", gap: gamePillGap, flexShrink: 0, overflowX: "auto", maxWidth: "60%"}}>
             {(m.games||[]).map((g, i) => (

@@ -19,6 +19,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         skipWaiting: false, // we trigger this manually via registerSW()
         clientsClaim: false,
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },
       manifest: {
         name: 'PickleRanks',

@@ -16,7 +16,11 @@ const app = initializeApp(firebaseConfig);
 // Offline persistence via IndexedDB — writes queued offline survive app restarts.
 // persistentMultipleTabManager allows multiple browser tabs to share one cache.
 // Falls back gracefully if IndexedDB is unavailable (private browsing, etc.)
+// useFetchStreams: false avoids FetchXmlHttp calling AbortController.abort()
+// during WebChannel cleanup after completed long-polling responses, which
+// triggers "AbortError: signal is aborted without reason" in fetch wrappers.
 export const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
-  experimentalForceLongPolling: true
+  experimentalForceLongPolling: true,
+  useFetchStreams: false
 });
