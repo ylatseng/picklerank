@@ -31,19 +31,23 @@ export const MAX_GAMES_PER_MATCH = 5;
 // Returns the 1-based session number for a given prefix on today's date.
 // Used to distinguish multiple Session/KOTC/Tournament logs on the same day.
 // e.g. first Session of the day → 1, second → 2, etc.
-export function getSessionNum(matches, notePrefix) {
+export function getSessionNum(matches, notePrefix, sysNoteKey = null) {
   const todayStr = new Date().toISOString().slice(0, 10);
   const todaySessions = new Set(
     (matches || [])
       .filter(m => {
-        if (!m.date || !m.notes) return false;
+        if (!m.date) return false;
         const matchDay = new Date(m.date).toISOString().slice(0, 10);
-        return matchDay === todayStr && m.notes.startsWith(notePrefix);
+        if (matchDay !== todayStr) return false;
+        if (sysNoteKey && m.sysNoteKey === sysNoteKey) return true;
+        return Boolean(m.notes && m.notes.startsWith(notePrefix));
       })
       .map(m => {
         // Extract the session number from notes like "Session #2 Round 1 of 3"
-        const match = m.notes.match(/#(\d+)/);
-        return match ? match[1] : "1";
+        const match = (m.notes || "").match(/#(\d+)/);
+        if (match) return match[1];
+        if (sysNoteKey && m.sysNoteVars?.num != null) return String(m.sysNoteVars.num);
+        return "1";
       })
   );
   return todaySessions.size + 1;
@@ -1297,22 +1301,26 @@ export function computeSessionSummary(sessionMatches, preMatchPlayers, postMatch
 // the grouping key too, or two different events on different days would
 // collide under the same "#1".
 const EVENT_MODE_DEFS = [
-  { mode: "session", prefix: "Session",              icon: "🔄" },
-  { mode: "kotc",    prefix: "King of the Court",     icon: "👑" },
-  { mode: "se",      prefix: "Single Elimination",    icon: "🏆" },
-  { mode: "de",      prefix: "Double Elimination",    icon: "🏆" },
-  { mode: "rr",      prefix: "Round Robin",           icon: "🏆" },
+  { mode: "session",  prefix: "Session",              icon: "🔄" },
+  { mode: "rotation", prefix: "Rotation",             icon: "🔁", sysNoteKey: "rotation_round_note" },
+  { mode: "kotc",     prefix: "King of the Court",     icon: "👑" },
+  { mode: "se",       prefix: "Single Elimination",    icon: "🏆" },
+  { mode: "de",       prefix: "Double Elimination",    icon: "🏆" },
+  { mode: "rr",       prefix: "Round Robin",           icon: "🏆" },
 ];
 
 export function groupMatchesIntoEvents(matches, players) {
   const getName = id => players.find(p => p.id === id)?.name ?? "Deleted User";
   const raw = new Map();
   (matches || []).forEach(m => {
-    if (!m.notes) return;
-    const def = EVENT_MODE_DEFS.find(d => m.notes.startsWith(d.prefix));
+    if (!m.notes && !m.sysNoteKey) return;
+    const def = EVENT_MODE_DEFS.find(d =>
+      (d.sysNoteKey && m.sysNoteKey === d.sysNoteKey) ||
+      (m.notes && m.notes.startsWith(d.prefix))
+    );
     if (!def) return;
-    const numMatch = m.notes.match(/#(\d+)/);
-    const num = numMatch ? numMatch[1] : "1";
+    const numMatch = (m.notes || "").match(/#(\d+)/);
+    const num = numMatch ? numMatch[1] : (m.sysNoteVars?.num != null ? String(m.sysNoteVars.num) : "1");
     const dayStr = toYYYYMMDD(new Date(m.date));
     const key = `${def.mode}|${dayStr}|${num}`;
     if (!raw.has(key)) raw.set(key, { key, mode: def.mode, def, num, dayStr, matches: [] });

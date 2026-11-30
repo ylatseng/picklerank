@@ -1,9 +1,21 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.111";
-export const APP_UPDATED = "2026-11-29";
+export const APP_VERSION = "2.2.112";
+export const APP_UPDATED = "2026-11-30";
 
 export const RELEASES = [
+    {
+    version: "2.2.112",
+    date: "2026-11-30",
+    title: "Rotation Follow-Ups: History Events Grouping, Localized Numbering & Teams Round-Robin Fixes",
+    changes: [
+      "🐛 FIX: Rotation games now group into \"Rotation #N\" event cards in the History Events tab and can be filtered with the new Rotation option in History's Mode filter, in both English and Chinese locales.",
+      "🐛 FIX: Rotation numbering in Traditional and Simplified Chinese now increments properly (#1, #2, ...) across multiple rotations on the same day instead of always starting at #1.",
+      "🐛 FIX: Team Battle (even player counts) no longer silently truncates round-robins past 12 rounds — it now schedules the complete round-robin when time permits (e.g. 6 teams in 15 rounds) or returns a clear time warning when the full round-robin won't fit.",
+      "✨ IMPROVED: Updated the Rotation Full mode card description to \"Every partner pairing once\" so it accurately describes 6+ player schedules.",
+      "🐛 FIX: Full-mode 5-player rotation schedules now accurately set the internal relaxationUsed flag whenever any block falls back to its canonical schedule.",
+    ]
+    },
     {
     version: "2.2.111",
     date: "2026-11-29",

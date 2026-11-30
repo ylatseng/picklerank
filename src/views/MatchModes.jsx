@@ -2208,7 +2208,7 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
 const ROTATION_MODE_CARDS = [
   { id: "repeat",  icon: "🔁", title: "Repeat",      desc: "Rematches — plays a fair cycle and repeats it" },
   { id: "variety", icon: "🔀", title: "Variety",     desc: "Most different opponents in the same time" },
-  { id: "full",    icon: "📋", title: "Full",        desc: "Every possible matchup once" },
+  { id: "full",    icon: "📋", title: "Full",        desc: "Every partner pairing once" },
   { id: "teams",   icon: "🤝", title: "Team Battle", desc: "Same partner all day" },
 ];
 
@@ -2555,7 +2555,7 @@ export function RotationMode({ players, derivedPlayers, derivedMatches, state, s
     setRoundScores(initialScores);
     setLoggedByRound({});
     setCurrentRoundIdx(0);
-    setRotationNum(getSessionNum(state.matches, "Rotation"));
+    setRotationNum(getSessionNum(state.matches, "Rotation", "rotation_round_note"));
     setBaseTime(Date.now());
     // Persist slim pre-match snapshot (only id + ratingDoubles needed by computeSessionSummary)
     setPrePlayersSnap(

@@ -11,6 +11,7 @@ import { Sec, CollapsibleSec, Empty, ConfirmInline, Sel, MatchCard, MatchEditMod
 function EventSummaryCard({ group, theme, z, isOpen, onToggle }) {
   const titleFor = g => {
     if (g.mode === "session") return t("session_summary_event_title") || "Session Summary";
+    if (g.mode === "rotation") return t("rotation") || "Rotation";
     if (g.mode === "kotc") return t("kotc_summary_event_title") || "KOTC Match Summary";
     if (g.mode === "se") return `${t("format_se") || "Single Elimination"} ${t("summary_lbl") || "Summary"}`;
     if (g.mode === "de") return `${t("format_de") || "Double Elimination"} ${t("summary_lbl") || "Summary"}`;
@@ -228,7 +229,9 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
 
   // Derive match mode from notes field (set by each match mode at log time)
   function getMatchMode(m) {
+    if (m.sysNoteKey === "rotation_round_note") return "rotation";
     const notes = (m.notes || "").toLowerCase();
+    if (notes.startsWith("rotation")) return "rotation";
     if (notes.startsWith("session")) return "session";
     if (notes.startsWith("king of the court")) return "kotc";
     if (notes.startsWith("single elimination")) return "se";
@@ -462,6 +465,7 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     });
     const modeLabel = key => ({
       custom: t("mode_custom") || "Custom", session: t("mode_session") || "Session",
+      rotation: t("rotation") || "Rotation",
       kotc: t("mode_kotc") || "King of Court", se: t("mode_se") || "Single Elim",
       de: t("mode_de") || "Double Elim", rr: t("mode_rr") || "Round Robin",
     }[key] || key);
@@ -574,13 +578,14 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
             <div>
               <label style={{...S.label, marginBottom:4*z}}>{t("match_mode_label")||"Match Mode"}</label>
               <Sel theme={theme} value={modeFilter} onChange={setModeFilter} opts={[
-                {value:"all",    label:t("all_modes")||"All Modes"},
-                {value:"custom", label:t("mode_custom")||"Custom"},
-                {value:"session",label:t("mode_session")||"Session"},
-                {value:"kotc",   label:t("mode_kotc")||"King of Court"},
-                {value:"se",     label:t("mode_se")||"Single Elim"},
-                {value:"de",     label:t("mode_de")||"Double Elim"},
-                {value:"rr",     label:t("mode_rr")||"Round Robin"},
+                {value:"all",      label:t("all_modes")||"All Modes"},
+                {value:"custom",   label:t("mode_custom")||"Custom"},
+                {value:"session",  label:t("mode_session")||"Session"},
+                {value:"rotation", label:t("rotation")||"Rotation"},
+                {value:"kotc",     label:t("mode_kotc")||"King of Court"},
+                {value:"se",       label:t("mode_se")||"Single Elim"},
+                {value:"de",       label:t("mode_de")||"Double Elim"},
+                {value:"rr",       label:t("mode_rr")||"Round Robin"},
               ]} />
             </div>
           </div>

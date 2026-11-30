@@ -805,6 +805,7 @@ export function generateRotation({
   mode = "variety",
   teams = null,
   ratings = null,
+  _blockConstraints = null,
 } = {}) {
   // 1. Validate inputs
   if (!Array.isArray(playerIds) || playerIds.length < 4 || playerIds.length > 24) {
@@ -910,7 +911,7 @@ export function generateRotation({
         playerIds,
         ratings,
         canonicalBlock: FIVE_PLAYER_CYCLE_1,
-        minDistinctPartners: 10,
+        minDistinctPartners: _blockConstraints?.b1?.minDistinctPartners ?? 10,
       });
       const b1Matchups = new Set(b1Res.block.map(tpl => matchupKey(tpl.teamA, tpl.teamB)));
       // Block 2: strictly disjoint from Block 1 (targetRepeats=0 -> preserves all 15 distinct matchups
@@ -922,7 +923,7 @@ export function generateRotation({
         canonicalBlock: FIVE_PLAYER_FULL_15.slice(5, 10),
         priorMatchups: b1Matchups,
         targetRepeats: 0,
-        minDistinctPartners: 8,
+        minDistinctPartners: _blockConstraints?.b2?.minDistinctPartners ?? 8,
       });
       const b12Matchups = new Set([
         ...b1Matchups,
@@ -935,8 +936,9 @@ export function generateRotation({
         canonicalBlock: FIVE_PLAYER_FULL_15.slice(10, 15),
         priorMatchups: b12Matchups,
         targetRepeats: 0,
-        minDistinctPartners: 0,
+        minDistinctPartners: _blockConstraints?.b3?.minDistinctPartners ?? 0,
       });
+      if (b1Res.relaxed || b2Res.relaxed || b3Res.relaxed) relaxationUsed = true;
       roundsList = buildRoundsFromTemplates([...b1Res.block, ...b2Res.block, ...b3Res.block], 15, playerIds);
     } else if (N === 4 && courtsUsed === 1) {
       roundsList = buildRoundsFromTemplates(FOUR_PLAYER_CYCLE, 3, playerIds);
@@ -945,15 +947,28 @@ export function generateRotation({
     }
   } else if (mode === "teams") {
     if (floaterId === null) {
-      // Even count: full round-robin among all fixed teams (each team plays every other once)
-      const fullRR = generateFixedTeamsEven(resolvedTeams, courtsUsed, MAX_ROUNDS_DEFAULT);
-      const neededRounds = fullRR.length;
+      // Even count: full round-robin among all fixed teams (each team plays every other once).
+      // Time gate is the only bound — never silently truncate a partial round-robin at 12 rounds.
+      const T = resolvedTeams.length;
+      const totalGames = (T * (T - 1)) / 2;
+      const gamesPerRound = Math.min(courtsUsed, Math.floor(T / 2));
+      const neededRounds = Math.ceil(totalGames / gamesPerRound);
       if (roundsDerivedFromMinutes < neededRounds) {
         return {
           ok: false,
           reason: "not_enough_time",
           minMinutes: minMinutesForRounds(neededRounds, minutesPerGame),
           roundsNeeded: neededRounds,
+          roundsAvailable: roundsDerivedFromMinutes,
+        };
+      }
+      const fullRR = generateFixedTeamsEven(resolvedTeams, courtsUsed, Infinity);
+      if (roundsDerivedFromMinutes < fullRR.length) {
+        return {
+          ok: false,
+          reason: "not_enough_time",
+          minMinutes: minMinutesForRounds(fullRR.length, minutesPerGame),
+          roundsNeeded: fullRR.length,
           roundsAvailable: roundsDerivedFromMinutes,
         };
       }

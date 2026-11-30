@@ -7,6 +7,7 @@ import {
   validatePickleballScore, replayAllMatches, calcExpected,
   suggestBalancedTeams, fmtDate, t, setLang, getLang,
   DEFAULT_RATING, genId, shortName, smartName, fmtDelta,
+  groupMatchesIntoEvents, getSessionNum,
 } from '../engine.js';
 import { generateRotation, computeCourtGap } from '../rotation.js';
 
@@ -332,6 +333,7 @@ export function runAllTests() {
     ["State Schema",     testStateSchema],
     ["Large Dataset",    testLargeDatasetPerformance],
     ["Rotation Balance", testRotationBalanceAndVariety],
+    ["Rotation Follow-Ups", testRotationFollowUps],
   ];
   for (const [name, fn] of suites) {
     try { fn(); }
@@ -591,4 +593,126 @@ function testRotationBalanceAndVariety() {
     expect(`[${lang}] rotation_avg_gap translated`, t("rotation_avg_gap") !== "rotation_avg_gap");
   }
   setLang(savedLang);
+}
+
+// ── Suite 15: Rotation Follow-Ups (2.2.112) ───────────────────────────────────
+function testRotationFollowUps() {
+  suite("Rotation Follow-Ups");
+
+  // Fix 1: groupMatchesIntoEvents groups Rotation games in English and Traditional Chinese
+  const demoPlayers = [
+    { id: "p1", name: "Alice" }, { id: "p2", name: "Bob" },
+    { id: "p3", name: "Cara" },  { id: "p4", name: "Dan" },
+  ];
+  const todayIso = new Date().toISOString();
+  const enRotMatches = [
+    {
+      id: "r_en_1", type: "doubles", date: todayIso,
+      teams: [["p1", "p2"], ["p3", "p4"]], winnerTeam: 0,
+      games: [{ a: 11, b: 7, winner: 0 }],
+      notes: "Rotation #1 Round 1 of 3",
+      sysNoteKey: "rotation_round_note",
+      sysNoteVars: { num: 1, round: 1, total: 3 },
+    },
+    {
+      id: "r_en_2", type: "doubles", date: todayIso,
+      teams: [["p1", "p3"], ["p2", "p4"]], winnerTeam: 1,
+      games: [{ a: 8, b: 11, winner: 1 }],
+      notes: "Rotation #1 Round 2 of 3",
+      sysNoteKey: "rotation_round_note",
+      sysNoteVars: { num: 1, round: 2, total: 3 },
+    },
+  ];
+  const zhRotMatches = [
+    {
+      id: "r_zh_1", type: "doubles", date: todayIso,
+      teams: [["p1", "p2"], ["p3", "p4"]], winnerTeam: 0,
+      games: [{ a: 11, b: 5, winner: 0 }],
+      notes: "輪換賽 #2 第 1 / 3 輪",
+      sysNoteKey: "rotation_round_note",
+      sysNoteVars: { num: 2, round: 1, total: 3 },
+    },
+    {
+      id: "r_zh_2", type: "doubles", date: todayIso,
+      teams: [["p1", "p4"], ["p2", "p3"]], winnerTeam: 0,
+      games: [{ a: 11, b: 9, winner: 0 }],
+      notes: "輪換賽 #2 第 2 / 3 輪",
+      sysNoteKey: "rotation_round_note",
+      sysNoteVars: { num: 2, round: 2, total: 3 },
+    },
+  ];
+  const legacyEnRot = {
+    id: "r_leg_1", type: "doubles", date: todayIso,
+    teams: [["p1", "p2"], ["p3", "p4"]], winnerTeam: 0,
+    games: [{ a: 11, b: 6, winner: 0 }],
+    notes: "Rotation #3 Round 1 of 3",
+  };
+
+  const events = groupMatchesIntoEvents([...enRotMatches, ...zhRotMatches, legacyEnRot], demoPlayers);
+  const rotEvents = events.filter(e => e.mode === "rotation");
+  expectEq("Fix 1: 3 rotation events grouped (EN #1, ZH #2, legacy EN #3)", rotEvents.length, 3);
+  const ev1 = rotEvents.find(e => e.num === "1");
+  const ev2 = rotEvents.find(e => e.num === "2");
+  const ev3 = rotEvents.find(e => e.num === "3");
+  expect("Fix 1: EN Rotation #1 has 2 matches and 🔁 icon", ev1 && ev1.totalMatches === 2 && ev1.icon === "🔁");
+  expect("Fix 1: ZH Rotation #2 has 2 matches and 🔁 icon", ev2 && ev2.totalMatches === 2 && ev2.icon === "🔁");
+  expect("Fix 1: Legacy EN prefix fallback Rotation #3 grouped", ev3 && ev3.totalMatches === 1);
+
+  // Fix 3: Teams mode uncapped full round-robin vs time gate
+  const ids24 = Array.from({ length: 24 }, (_, i) => `T24_${i + 1}`);
+  const teams12Short = generateRotation({
+    playerIds: ids24, courtCount: 1, totalMinutes: 120, minutesPerGame: 10, mode: "teams",
+  });
+  expectEq("Fix 3: 12 teams / 1c / 120m fails with not_enough_time", teams12Short.ok ? "ok" : teams12Short.reason, "not_enough_time");
+  expectEq("Fix 3: 12 teams / 1c / 120m roundsNeeded is 66", teams12Short.roundsNeeded, 66);
+  expectEq("Fix 3: 12 teams / 1c / 120m roundsAvailable is 10", teams12Short.roundsAvailable, 10);
+  expectEq("Fix 3: 12 teams / 1c / 120m minMinutes is 675", teams12Short.minMinutes, 675);
+
+  const ids12 = Array.from({ length: 12 }, (_, i) => `T12_${i + 1}`);
+  const teams6Full = generateRotation({
+    playerIds: ids12, courtCount: 1, totalMinutes: 180, minutesPerGame: 10, mode: "teams",
+  });
+  expect("Fix 3: 6 teams / 1c / 180m succeeds", teams6Full.ok === true);
+  expectEq("Fix 3: 6 teams / 1c / 180m has 15 rounds", teams6Full.schedule?.rounds, 15);
+  const teamPairSet = new Set();
+  (teams6Full.schedule?.roundsList || []).forEach(r => {
+    r.courts.forEach(c => {
+      const a = [...c.teamA].sort().join("|");
+      const b = [...c.teamB].sort().join("|");
+      teamPairSet.add(a < b ? `${a}::${b}` : `${b}::${a}`);
+    });
+  });
+  expectEq("Fix 3: 6 teams / 1c / 180m plays every team pair once (15 unique)", teamPairSet.size, 15);
+
+  // Fix 4: Rotation numbering in Traditional Chinese increments #1 -> #2 -> #3
+  const zhRot1Only = [{
+    id: "zh_n1", date: todayIso,
+    notes: "輪換賽 #1 第 1 / 5 輪",
+    sysNoteKey: "rotation_round_note",
+    sysNoteVars: { num: 1, round: 1, total: 5 },
+  }];
+  expectEq("Fix 4: getSessionNum after ZH Rotation #1 returns 2",
+    getSessionNum(zhRot1Only, "Rotation", "rotation_round_note"), 2);
+  expectEq("Fix 4: getSessionNum after EN #1 + ZH #2 returns 3",
+    getSessionNum([...enRotMatches, ...zhRotMatches], "Rotation", "rotation_round_note"), 3);
+  expectEq("Fix 4: Session numbering unaffected by Rotation matches",
+    getSessionNum(zhRot1Only, "Session"), 1);
+
+  // Fix 5: Full-mode 5-player optimizer fallback sets schedule.relaxationUsed = true
+  const ids5 = ["Brian", "Karen", "Taka", "Lily", "Allen"];
+  const normalFull = generateRotation({
+    playerIds: ids5, courtCount: 1, totalMinutes: 180, minutesPerGame: 10, mode: "full",
+  });
+  expectEq("Fix 5: Normal Full 5p has relaxationUsed === false", normalFull.schedule?.relaxationUsed, false);
+
+  for (const blk of ["b1", "b2", "b3"]) {
+    const forced = generateRotation({
+      playerIds: ids5, courtCount: 1, totalMinutes: 180, minutesPerGame: 10, mode: "full",
+      _blockConstraints: { [blk]: { minDistinctPartners: 11 } },
+    });
+    expect(`Fix 5: Full 5p fallback (${blk}) still returns ok with 15 rounds`,
+      forced.ok && forced.schedule?.rounds === 15);
+    expectEq(`Fix 5: Full 5p fallback (${blk}) sets relaxationUsed === true`,
+      forced.schedule?.relaxationUsed, true);
+  }
 }
