@@ -1,5 +1,7 @@
-import React, { useState, useMemo, useCallback, useRef } from 'react';
-import { t, genId, calcExpected, DEFAULT_RATING, sortOptionsAlpha, shortName } from '../engine.js';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { t, genId, calcExpected, DEFAULT_RATING, sortOptionsAlpha, shortName, validatePickleballScore } from '../engine.js';
+import { usePersistentFormState } from '../hooks.js';
+import { ResumeSessionDialog } from '../components/Shared.jsx';
 
 // ── Quick Score Stepper ───────────────────────────────────────────────────────
 function ScoreStepper({ value, onChange, color, label, z }) {
@@ -49,7 +51,7 @@ function PlayerPill({ player, selected, color, onToggle, z }) {
 }
 
 // ── How-to Hint Banner (collapsible) ─────────────────────────────────────────
-function QuickLogHint({ theme }) {
+function QuickLogHint({ theme, isAdmin }) {
   const z = theme.zoom || 1.0;
   const [showHint, setShowHint] = React.useState(false);
   return (
@@ -69,9 +71,11 @@ function QuickLogHint({ theme }) {
           <div>3. {t("ql_step3")||"Tap + / − to set scores, or use preset buttons"}</div>
           <div>4. {t("ql_step4")||"Tap ⚡ Log Match — form resets for the next game"}</div>
           <div>5. {t("ql_step5")||"Tap ✕ when done for the session"}</div>
-          <div style={{marginTop:6*z, color:theme.accent, fontSize:10*z}}>
-            {t("ql_settings_hint")||"To hide the ⚡ button: Settings → 🎨 Appearance → Quick Log Button"}
-          </div>
+          {isAdmin && (
+            <div style={{marginTop:6*z, color:theme.accent, fontSize:10*z}}>
+              {t("ql_settings_hint")||"To hide the ⚡ button: Settings → 🎨 Appearance → Quick Log Button"}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -84,12 +88,13 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
   const T1_COLOR = theme.accent;
   const T2_COLOR = "#e05050";
 
-  const [mode, setMode]   = useState(prefill?.mode || "custom"); // "custom" | "session"
-  const [type, setType]   = useState(prefill?.type || "singles");   // "singles" | "doubles"
-  const [t1ids, setT1ids] = useState(prefill?.t1ids || []);
-  const [t2ids, setT2ids] = useState(prefill?.t2ids || []);
-  const [scoreA, setA]    = useState(11);
-  const [scoreB, setB]    = useState(0);
+  const [mode, setMode, clearMode]     = usePersistentFormState("quicklog:mode", "custom"); // "custom" | "session"
+  const [type, setType, clearType]     = usePersistentFormState("quicklog:type", "doubles"); // "singles" | "doubles"
+  const [t1ids, setT1ids, clearT1ids]  = usePersistentFormState("quicklog:t1ids", []);
+  const [t2ids, setT2ids, clearT2ids]  = usePersistentFormState("quicklog:t2ids", []);
+  const [tnames, setTnames, clearTnames] = usePersistentFormState("quicklog:tnames", { t1: "", t2: "" });
+  const [scoreA, setA, clearScoreA]    = usePersistentFormState("quicklog:scoreA", 11);
+  const [scoreB, setB, clearScoreB]    = usePersistentFormState("quicklog:scoreB", 0);
 
   // Session mode state — 4 players + 3 match scores
   const RR_MATCHUPS = [
@@ -97,11 +102,69 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
     { t1: [0,2], t2: [1,3] },
     { t1: [0,3], t2: [1,2] },
   ];
-  const [sessionIds, setSessionIds] = useState(["","","",""]);
-  const [sessionScores, setSessionScores] = useState([{a:11,b:0},{a:11,b:0},{a:11,b:0}]);
+  const [sessionIds, setSessionIds, clearSessionIds] = usePersistentFormState("quicklog:sessionIds", ["","","",""]);
+  const [sessionScores, setSessionScores, clearSessionScores] = usePersistentFormState("quicklog:sessionScores", [{a:11,b:0},{a:11,b:0},{a:11,b:0}]);
+  const [sessionTeamNames, setSessionTeamNames, clearSessionTeamNames] = usePersistentFormState("quicklog:sessionTeamNames", [{t1:"",t2:""},{t1:"",t2:""},{t1:"",t2:""}]);
   const [err, setErr]     = useState("");
   const [done, setDone]   = useState(false);
   const doneTimerRef      = useRef(null); // prevents race when logging two matches quickly
+
+  // Apply explicit prefill (e.g. Replay from History or Start Session from Events) on mount
+  useEffect(() => {
+    if (!prefill) return;
+    if (prefill.mode) setMode(prefill.mode);
+    if (prefill.type) setType(prefill.type);
+    if (prefill.t1ids) setT1ids(prefill.t1ids);
+    if (prefill.t2ids) setT2ids(prefill.t2ids);
+    if (prefill.t1ids || prefill.t2ids) {
+      setTnames({ t1: "", t2: "" });
+      setA(11);
+      setB(0);
+    }
+  }, []);
+
+  // Show resume prompt on reopen (without explicit prefill) when any player is selected or any non-default score entered
+  const [showResume, setShowResume] = useState(() => {
+    if (prefill) return false;
+    const customHasProgress = (t1ids && t1ids.length > 0) || (t2ids && t2ids.length > 0) || scoreA !== 11 || scoreB !== 0;
+    const sessionHasProgress = (Array.isArray(sessionIds) && sessionIds.some(Boolean)) ||
+      (Array.isArray(sessionScores) && sessionScores.some(s => s.a !== 11 || s.b !== 0));
+    return customHasProgress || sessionHasProgress;
+  });
+
+  const clearAllQuickLog = () => {
+    clearMode(); clearType(); clearT1ids(); clearT2ids(); clearTnames();
+    clearScoreA(); clearScoreB();
+    clearSessionIds(); clearSessionScores(); clearSessionTeamNames();
+    setErr(""); setDone(false);
+  };
+
+  const quickLogResumeSummary = useMemo(() => {
+    const getShort = id => shortName(players.find(p => p.id === id)?.name || "?", "always");
+    const customHasProgress = (t1ids && t1ids.length > 0) || (t2ids && t2ids.length > 0) || scoreA !== 11 || scoreB !== 0;
+    const sessionHasProgress = (Array.isArray(sessionIds) && sessionIds.some(Boolean)) ||
+      (Array.isArray(sessionScores) && sessionScores.some(s => s.a !== 11 || s.b !== 0));
+    const useSession = mode === "session" ? sessionHasProgress || !customHasProgress : (!customHasProgress && sessionHasProgress);
+    const parts = [t("quick_log") || "Quick Log"];
+    if (useSession) {
+      parts.push(t("mode_session") || "Session");
+      const count = (sessionIds || []).filter(Boolean).length;
+      if (count > 0) parts.push(`${count} players`);
+      const editedRounds = (sessionScores || []).filter(s => s.a !== 11 || s.b !== 0).length;
+      if (editedRounds > 0) parts.push(`${editedRounds} of 3 scores entered`);
+    } else {
+      parts.push(type === "singles" ? (t("match_type_singles") || "Singles") : (t("match_type_doubles") || "Doubles"));
+      if (t1ids.length > 0 || t2ids.length > 0) {
+        const l1 = t1ids.length ? t1ids.map(getShort).join(" & ") : "TBD";
+        const l2 = t2ids.length ? t2ids.map(getShort).join(" & ") : "TBD";
+        parts.push(`${l1} vs ${l2}`);
+      }
+      if (scoreA !== 11 || scoreB !== 0) {
+        parts.push(`${scoreA}–${scoreB} entered`);
+      }
+    }
+    return parts.join(" · ");
+  }, [mode, type, t1ids, t2ids, scoreA, scoreB, sessionIds, sessionScores, players]);
 
   // "Today's players" filter — defaults to starred players, user can adjust
   const [todayIds, setTodayIds] = useState(() => {
@@ -209,27 +272,35 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
     const filled = sessionIds.filter(id => id);
     if (filled.length < 4) return setErr((t("err_select_4")||"Select 4 players"));
     if (new Set(sessionIds).size < 4) return setErr((t("err_duplicate")||"All 4 players must be different"));
-    // Validate all 3 scores
+    // Validate all 3 scores against official pickleball rules (11, win by 2)
+    const validated = [];
     for (let i = 0; i < 3; i++) {
       const {a, b} = sessionScores[i];
-      if (a === b) return setErr(`${t('round')||'Match'} ${i+1}: ${t('err_valid_scores')||"scores can't be tied"}`);
+      const r = validatePickleballScore(a, b, 11, 2);
+      if (!r) {
+        return setErr(`${t("round_lbl")||"Round"} ${i+1}: ${(t("err_invalid_score_fmt")||"Invalid score. First to {winTo}, win by {winBy}.").replace("{winTo}", 11).replace("{winBy}", 2)}`);
+      }
+      validated.push(r);
     }
     const now = new Date();
     const matchesToLog = RR_MATCHUPS.map((mu, i) => {
       const {a, b} = sessionScores[i];
       const t1Ids = [sessionIds[mu.t1[0]], sessionIds[mu.t1[1]]];
       const t2Ids = [sessionIds[mu.t2[0]], sessionIds[mu.t2[1]]];
-      const winnerTeam = a > b ? 0 : 1;
-      const matchTime = new Date(now.getTime() + i * 60000).toISOString();
+      const winnerTeam = validated[i].winner;
+      const matchTime = new Date(now.getTime() + i * 1000).toISOString();
+      const tn = sessionTeamNames[i] || {};
+      const savedTeamNames = { t1: (tn.t1 || "").trim() || null, t2: (tn.t2 || "").trim() || null };
       return { id: genId(), type: "doubles", date: matchTime, teams: [t1Ids, t2Ids], winnerTeam,
-        games: [{a, b, winner: winnerTeam}], teamNames:{t1:null,t2:null}, winTo:11, winBy:2,
+        games: [{a, b, winner: winnerTeam}], teamNames: savedTeamNames, winTo:11, winBy:2,
         venue: null, notes: null, loggedBy: user?.myPlayerId || "quick-session" };
     });
     set(s => ({ ...s, matches: [...(s.matches || []), ...matchesToLog] }));
     showUndo?.(matchesToLog.map(m => m.id), t("undo_session")||"Session logged");
     // Reset session state for next log — stay on screen
-    setSessionIds(["","","",""]);
-    setSessionScores([{a:11,b:0},{a:11,b:0},{a:11,b:0}]);
+    clearSessionIds();
+    clearSessionScores();
+    clearSessionTeamNames();
     setErr("");
     setDone(true);
     if (doneTimerRef.current) clearTimeout(doneTimerRef.current);
@@ -242,10 +313,15 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
     if (t1ids.length < need) return setErr(type === "singles" ? (t("err_select_singles")||"Select 1 player per side") : (t("err_select_doubles")||"Select 2 players per side"));
     if (t2ids.length < need) return setErr(type === "singles" ? (t("err_select_singles")||"Select 1 player per side") : (t("err_select_doubles")||"Select 2 players per side"));
     if (t1ids.some(id => t2ids.includes(id))) return setErr((t("err_same_player")||"Same player on both teams"));
-    if (scoreA === scoreB) return setErr((t("err_valid_scores")||"Scores can't be tied"));
-    if (scoreA < 0 || scoreB < 0) return setErr("Scores can't be negative");
+    const scoreRes = validatePickleballScore(scoreA, scoreB, 11, 2);
+    if (!scoreRes) {
+      return setErr((t("err_invalid_score_fmt")||"Invalid score. First to {winTo}, win by {winBy}.").replace("{winTo}", 11).replace("{winBy}", 2));
+    }
 
-    const winnerTeam = scoreA > scoreB ? 0 : 1;
+    const winnerTeam = scoreRes.winner;
+    const savedTeamNames = type === "doubles"
+      ? { t1: (tnames.t1 || "").trim() || null, t2: (tnames.t2 || "").trim() || null }
+      : { t1: null, t2: null };
     const match = {
       id: genId(),
       type,
@@ -253,16 +329,15 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
       teams: [t1ids, t2ids],
       winnerTeam,
       games: [{ a: scoreA, b: scoreB, winner: winnerTeam }],
-      teamNames: { t1: null, t2: null },
+      teamNames: savedTeamNames,
       winTo: 11, winBy: 2,
       venue: null, notes: null,
       loggedBy: state.players ? (user?.myPlayerId || "quick") : "quick"
     };
-    const newMatchArray = [...(state.matches || []), match];
-    set(s => ({ ...s, matches: newMatchArray }));
+    set(s => ({ ...s, matches: [...(s.matches || []), match] }));
     showUndo?.([match.id], t("undo_match")||"Match logged");
     // Reset custom form for next log — stay on screen
-    setT1ids([]); setT2ids([]); setA(11); setB(0); setErr("");
+    clearT1ids(); clearT2ids(); clearTnames(); clearScoreA(); clearScoreB(); setErr("");
     setDone(true);
     if (doneTimerRef.current) clearTimeout(doneTimerRef.current);
     doneTimerRef.current = setTimeout(() => setDone(false), 2000);
@@ -304,13 +379,13 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
         {done && (
           <div style={{textAlign:"center", padding:`${10*z}px`, fontSize:14*z, fontWeight:700, color:"#50c878",
             background:"rgba(80,200,120,0.12)", borderRadius:8*z, marginBottom:12*z}}>
-            ✅ {t("match_logged_ok")||"Match logged!"} · {t("undo")||"Undo"} below
+            {t("match_logged_ok")||"✅ Match logged!"}
           </div>
         )}
         {(<>
 
           {/* Collapsible how-to hint */}
-          <QuickLogHint theme={theme} />
+          <QuickLogHint theme={theme} isAdmin={user?.isAdmin} />
 
           {/* Custom / Session mode tabs */}
           <div style={{display:"flex", gap:8*z, marginBottom:14*z}}>
@@ -390,11 +465,41 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
                       <div style={{fontSize:10*z, fontWeight:700, color:theme.sub, marginBottom:8*z, textTransform:"uppercase"}}>
                         {t("round")||"Match"} {i+1}
                       </div>
+                      <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:8*z, marginBottom:8*z}}>
+                        <input
+                          value={sessionTeamNames[i]?.t1 || ""}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setSessionTeamNames(prev => prev.map((tn, j) => j === i ? { ...tn, t1: val } : tn));
+                          }}
+                          placeholder={`${t("team_abbr_1")||"T1"}: ${t("team_name_opt")||"Team Name (optional)"}`}
+                          style={{
+                            width:"100%", boxSizing:"border-box", background:theme.card,
+                            border:`1px solid ${theme.border}`, borderRadius:8*z,
+                            color:theme.text, fontSize:Math.max(16, Math.round(12*z)),
+                            padding:`${6*z}px ${8*z}px`, outline:"none"
+                          }}
+                        />
+                        <input
+                          value={sessionTeamNames[i]?.t2 || ""}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setSessionTeamNames(prev => prev.map((tn, j) => j === i ? { ...tn, t2: val } : tn));
+                          }}
+                          placeholder={`${t("team_abbr_2")||"T2"}: ${t("team_name_opt")||"Team Name (optional)"}`}
+                          style={{
+                            width:"100%", boxSizing:"border-box", background:theme.card,
+                            border:`1px solid ${theme.border}`, borderRadius:8*z,
+                            color:theme.text, fontSize:Math.max(16, Math.round(12*z)),
+                            padding:`${6*z}px ${8*z}px`, outline:"none"
+                          }}
+                        />
+                      </div>
                       <div style={{display:"flex", alignItems:"center", justifyContent:"space-around"}}>
-                        <ScoreStepper value={sc.a} onChange={v => setSessionScores(prev => prev.map((s,j)=>j===i?{...s,a:v}:s))}
+                        <ScoreStepper value={sc.a} onChange={v => { setSessionScores(prev => prev.map((s,j)=>j===i?{...s,a:v}:s)); setErr(""); }}
                           color={COLORS[mu.t1[0]]} label={t1Name} z={z}/>
                         <span style={{fontSize:20*z, color:theme.sub, fontWeight:900}}>–</span>
-                        <ScoreStepper value={sc.b} onChange={v => setSessionScores(prev => prev.map((s,j)=>j===i?{...s,b:v}:s))}
+                        <ScoreStepper value={sc.b} onChange={v => { setSessionScores(prev => prev.map((s,j)=>j===i?{...s,b:v}:s)); setErr(""); }}
                           color={COLORS[mu.t2[0]]} label={t2Name} z={z}/>
                       </div>
                     </div>
@@ -530,6 +635,19 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
               <div style={{fontSize:10*z, fontWeight:700, color:T1_COLOR, textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:6*z}}>
                 {t("team_abbr_1")||"T1"} ({t1ids.length}/{T1_NEED})
               </div>
+              {type === "doubles" && (
+                <input
+                  value={tnames.t1}
+                  onChange={e => setTnames(prev => ({ ...prev, t1: e.target.value }))}
+                  placeholder={t("team_name_opt")||"Team Name (optional)"}
+                  style={{
+                    width:"100%", boxSizing:"border-box", background:theme.bg,
+                    border:`1px solid ${theme.border}`, borderRadius:8*z,
+                    color:theme.text, fontSize:Math.max(16, Math.round(12*z)),
+                    padding:`${6*z}px ${8*z}px`, marginBottom:6*z, outline:"none"
+                  }}
+                />
+              )}
               <div style={{fontSize:12*z, marginBottom:8*z, minHeight:18*z}}>{teamLabel(t1ids, T1_COLOR)}</div>
               <div style={{display:"flex", flexWrap:"wrap", gap:4*z}}>
                 {displayPlayers
@@ -546,6 +664,19 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
               <div style={{fontSize:10*z, fontWeight:700, color:T2_COLOR, textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:6*z}}>
                 {t("team_abbr_2")||"T2"} ({t2ids.length}/{T2_NEED})
               </div>
+              {type === "doubles" && (
+                <input
+                  value={tnames.t2}
+                  onChange={e => setTnames(prev => ({ ...prev, t2: e.target.value }))}
+                  placeholder={t("team_name_opt")||"Team Name (optional)"}
+                  style={{
+                    width:"100%", boxSizing:"border-box", background:theme.bg,
+                    border:`1px solid ${theme.border}`, borderRadius:8*z,
+                    color:theme.text, fontSize:Math.max(16, Math.round(12*z)),
+                    padding:`${6*z}px ${8*z}px`, marginBottom:6*z, outline:"none"
+                  }}
+                />
+              )}
               <div style={{fontSize:12*z, marginBottom:8*z, minHeight:18*z}}>{teamLabel(t2ids, T2_COLOR)}</div>
               <div style={{display:"flex", flexWrap:"wrap", gap:4*z}}>
                 {displayPlayers
@@ -586,20 +717,20 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
             display:"flex", alignItems:"center", justifyContent:"space-around",
             padding:`${14*z}px ${8*z}px`, background:theme.bg, borderRadius:14*z, marginBottom:14*z
           }}>
-            <ScoreStepper value={scoreA} onChange={setA} color={T1_COLOR} label={t("team_abbr_1")||"T1"} z={z} />
+            <ScoreStepper value={scoreA} onChange={v => { setA(v); setErr(""); }} color={T1_COLOR} label={t("team_abbr_1")||"T1"} z={z} />
             <div style={{fontSize:24*z, color:theme.sub, fontWeight:900, padding:`0 ${8*z}px`}}>–</div>
-            <ScoreStepper value={scoreB} onChange={setB} color={T2_COLOR} label={t("team_abbr_2")||"T2"} z={z} />
+            <ScoreStepper value={scoreB} onChange={v => { setB(v); setErr(""); }} color={T2_COLOR} label={t("team_abbr_2")||"T2"} z={z} />
           </div>
 
           {/* Quick preset scores */}
           <div style={{display:"flex", gap:6*z, marginBottom:14*z, flexWrap:"wrap"}}>
             {[[11,0],[11,5],[11,8],[11,9]].map(([a,b]) => (
-              <button key={`${a}-${b}`} onClick={() => { setA(a); setB(b); }} style={{
+              <button key={`${a}-${b}`} onClick={() => { setA(a); setB(b); setErr(""); }} style={{
                 flex:"1 1 auto", padding:`${6*z}px`, borderRadius:8*z, fontSize:11*z, fontWeight:700,
                 border:`1px solid ${theme.border}`, background:theme.card, color:theme.sub, cursor:"pointer"
               }}>{a}–{b}</button>
             ))}
-            <button onClick={() => { const tmp = scoreA; setA(scoreB); setB(tmp); }} style={{
+            <button onClick={() => { const tmp = scoreA; setA(scoreB); setB(tmp); setErr(""); }} style={{
               flex:"1 1 auto", padding:`${6*z}px`, borderRadius:8*z, fontSize:11*z, fontWeight:700,
               border:`1px solid ${theme.border}`, background:theme.card, color:theme.sub, cursor:"pointer"
             }}>⇄ Flip</button>
@@ -619,6 +750,16 @@ export default function QuickLog({ players, state, set, theme, onClose, showUndo
           </>)}
         </>)}
       </div>
+      {showResume && (
+        <ResumeSessionDialog
+          summary={quickLogResumeSummary}
+          onContinue={() => setShowResume(false)}
+          onCancel={() => { clearAllQuickLog(); setShowResume(false); }}
+          onDismiss={() => setShowResume(false)}
+          theme={theme}
+          zIndex={3050}
+        />
+      )}
     </div>
   );
 }

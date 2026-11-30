@@ -8,6 +8,7 @@ import {
   suggestBalancedTeams, fmtDate, t, setLang, getLang,
   DEFAULT_RATING, genId, shortName, smartName, fmtDelta,
 } from '../engine.js';
+import { generateRotation, computeCourtGap } from '../rotation.js';
 
 // ── Harness ───────────────────────────────────────────────────────────────────
 let _results = [];
@@ -330,6 +331,7 @@ export function runAllTests() {
     ["Zoom Guards",      testZoomOverflowGuards],
     ["State Schema",     testStateSchema],
     ["Large Dataset",    testLargeDatasetPerformance],
+    ["Rotation Balance", testRotationBalanceAndVariety],
   ];
   for (const [name, fn] of suites) {
     try { fn(); }
@@ -467,4 +469,126 @@ function testLargeDatasetPerformance() {
   const duration = end - start;
   expect(`Process 500 matches in < 1000ms`, duration < 1000, 
     `took ${duration.toFixed(0)}ms`);
+}
+
+// ── Suite 14: Rotation Balance & Variety ──────────────────────────────────────
+function testRotationBalanceAndVariety() {
+  suite("Rotation Balance & Variety");
+
+  // 1. Worked example gap math & ranking (matches suggestBalancedTeams exact formula)
+  const workedRatings = { Allen: 3.5, Karen: 3.25, Bryan: 4.0, Lily: 2.8 };
+  const g1 = computeCourtGap(["Allen", "Karen"], ["Bryan", "Lily"], workedRatings);
+  const g2 = computeCourtGap(["Allen", "Lily"], ["Karen", "Bryan"], workedRatings);
+  const g3 = computeCourtGap(["Allen", "Bryan"], ["Karen", "Lily"], workedRatings);
+  const sugg = suggestBalancedTeams(["Allen", "Karen", "Bryan", "Lily"], workedRatings);
+  expect("Worked example: Allen+Karen vs Bryan+Lily is best", g1 < g2 && g2 < g3,
+    `g1=${g1.toFixed(4)}, g2=${g2.toFixed(4)}, g3=${g3.toFixed(4)}`);
+  expectClose("Worked example: best gap matches suggestBalancedTeams[0]", g1, sugg[0].gap, 1e-9);
+  expectClose("Worked example: 2nd gap matches suggestBalancedTeams[1]", g2, sugg[1].gap, 1e-9);
+  expectClose("Worked example: 3rd gap matches suggestBalancedTeams[2]", g3, sugg[2].gap, 1e-9);
+
+  // 2. Equal / missing / empty ratings reproduce exact canonical schedules
+  const ids5 = ["Brian", "Karen", "Taka", "Lily", "Allen"];
+  const eqRatings = { Brian: 3.5, Karen: 3.5, Taka: 3.5, Lily: 3.5, Allen: 3.5 };
+  for (const mode of ["repeat", "variety", "full"]) {
+    const mins = mode === "full" ? 180 : 120;
+    const noR = generateRotation({ playerIds: ids5, courtCount: 1, totalMinutes: mins, minutesPerGame: 10, mode });
+    const empR = generateRotation({ playerIds: ids5, courtCount: 1, totalMinutes: mins, minutesPerGame: 10, mode, ratings: {} });
+    const eqR = generateRotation({ playerIds: ids5, courtCount: 1, totalMinutes: mins, minutesPerGame: 10, mode, ratings: eqRatings });
+    expectEq(`Canonical [${mode}] missing vs empty ratings identical`, JSON.stringify(noR), JSON.stringify(empR));
+    expectEq(`Canonical [${mode}] missing vs equal ratings identical`, JSON.stringify(noR), JSON.stringify(eqR));
+  }
+
+  // 3. Partnership variety preserved across rating spreads (10 rounds -> 2x every pair; 15 rounds -> 3x every pair)
+  const spreads = [
+    { label: "all-equal",        map: eqRatings },
+    { label: "real-five",        map: { Brian: 3.9889, Karen: 3.2014, Taka: 3.0775, Lily: 2.7978, Allen: 3.2822 } },
+    { label: "one-4.5-four-2.5", map: { Brian: 4.5, Karen: 2.5, Taka: 2.5, Lily: 2.5, Allen: 2.5 } },
+    { label: "tight-spread",     map: { Brian: 3.45, Karen: 3.40, Taka: 3.35, Lily: 3.30, Allen: 3.25 } },
+  ];
+
+  const pairCounts = (schedule) => {
+    const counts = new Map();
+    const pk = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+    schedule.roundsList.forEach(r => {
+      r.courts.forEach(({ teamA, teamB }) => {
+        const kA = pk(teamA[0], teamA[1]);
+        const kB = pk(teamB[0], teamB[1]);
+        counts.set(kA, (counts.get(kA) || 0) + 1);
+        counts.set(kB, (counts.get(kB) || 0) + 1);
+      });
+    });
+    return counts;
+  };
+  const distinctMatchups = (schedule) => {
+    const pk = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+    const mk = (A, B) => { const a = pk(A[0], A[1]), b = pk(B[0], B[1]); return a < b ? `${a}::${b}` : `${b}::${a}`; };
+    return new Set(schedule.roundsList.flatMap(r => r.courts.map(c => mk(c.teamA, c.teamB)))).size;
+  };
+
+  for (const sp of spreads) {
+    const rep = generateRotation({ playerIds: ids5, courtCount: 1, totalMinutes: 120, minutesPerGame: 10, mode: "repeat", ratings: sp.map });
+    const repP = pairCounts(rep.schedule);
+    expect(`[${sp.label}] repeat 10r: all 10 partnerships exactly 2x`,
+      repP.size === 10 && [...repP.values()].every(v => v === 2));
+    // Repeat identity: games 6..10 equal games 1..5
+    const repMatches = rep.schedule.roundsList.slice(0, 5).every((r, i) => {
+      const r2 = rep.schedule.roundsList[i + 5];
+      return JSON.stringify(r.courts[0].teamA) === JSON.stringify(r2.courts[0].teamA) &&
+        JSON.stringify(r.courts[0].teamB) === JSON.stringify(r2.courts[0].teamB);
+    });
+    expect(`[${sp.label}] repeat 10r: games 6–10 equal games 1–5`, repMatches);
+
+    const varRes = generateRotation({ playerIds: ids5, courtCount: 1, totalMinutes: 120, minutesPerGame: 10, mode: "variety", ratings: sp.map });
+    const varP = pairCounts(varRes.schedule);
+    expect(`[${sp.label}] variety 10r: all 10 partnerships exactly 2x`,
+      varP.size === 10 && [...varP.values()].every(v => v === 2));
+    expectEq(`[${sp.label}] variety 10r: 9 distinct matchups`, distinctMatchups(varRes.schedule), 9);
+
+    const fullRes = generateRotation({ playerIds: ids5, courtCount: 1, totalMinutes: 180, minutesPerGame: 10, mode: "full", ratings: sp.map });
+    const fullP = pairCounts(fullRes.schedule);
+    expect(`[${sp.label}] full 15r: all 10 partnerships exactly 3x`,
+      fullP.size === 10 && [...fullP.values()].every(v => v === 3));
+    expectEq(`[${sp.label}] full 15r: 15 distinct matchups`, distinctMatchups(fullRes.schedule), 15);
+  }
+
+  // 4. Full at 120m refuses with not_enough_time even with ratings
+  const fullShort = generateRotation({
+    playerIds: ids5, courtCount: 1, totalMinutes: 120, minutesPerGame: 10, mode: "full",
+    ratings: spreads[1].map,
+  });
+  expectEq("Full at 120m refuses with not_enough_time", fullShort.ok ? "ok" : fullShort.reason, "not_enough_time");
+  expectEq("Full at 120m reports minMinutes 165", fullShort.minMinutes, 165);
+
+  // 5. Determinism with ratings
+  const det1 = generateRotation({ playerIds: ids5, courtCount: 1, totalMinutes: 120, minutesPerGame: 10, mode: "variety", ratings: spreads[1].map });
+  const det2 = generateRotation({ playerIds: ids5, courtCount: 1, totalMinutes: 120, minutesPerGame: 10, mode: "variety", ratings: spreads[1].map });
+  expectEq("Determinism with ratings (identical JSON)", JSON.stringify(det1), JSON.stringify(det2));
+
+  // 6. Balance reduces or equals canonical total gap (strictly improves on real five variety)
+  const canonNoRatings = generateRotation({ playerIds: ids5, courtCount: 1, totalMinutes: 120, minutesPerGame: 10, mode: "variety" });
+  const canonGapWithSpread = canonNoRatings.schedule.roundsList.reduce((sum, r) =>
+    sum + computeCourtGap(r.courts[0].teamA, r.courts[0].teamB, spreads[1].map), 0);
+  expect("Balanced variety total gap < canonical total gap (real five)",
+    det1.schedule.summary.totalGap < canonGapWithSpread - 1e-9,
+    `new=${det1.schedule.summary.totalGap.toFixed(4)} vs canon=${canonGapWithSpread.toFixed(4)}`);
+
+  // 7. Teams mode unchanged (6 players -> 3 games, each team plays other two once)
+  const ids6 = ["P1", "P2", "P3", "P4", "P5", "P6"];
+  const teamsRes = generateRotation({
+    playerIds: ids6, courtCount: 1, totalMinutes: 120, minutesPerGame: 10, mode: "teams",
+    teams: [["P1", "P2"], ["P3", "P4"], ["P5", "P6"]],
+    ratings: { P1: 4.2, P2: 2.6, P3: 3.9, P4: 3.1, P5: 3.5, P6: 3.4 },
+  });
+  expectEq("Teams 6p: 3 rounds", teamsRes.schedule.rounds, 3);
+  expectEq("Teams 6p: 3 distinct matchups", distinctMatchups(teamsRes.schedule), 3);
+
+  // 8. Translation keys rotation_gap and rotation_avg_gap exist in all 4 locales
+  const savedLang = getLang();
+  for (const lang of ["en", "zh_tw", "zh_hk", "zh_cn"]) {
+    setLang(lang);
+    expect(`[${lang}] rotation_gap translated`, t("rotation_gap") !== "rotation_gap");
+    expect(`[${lang}] rotation_avg_gap translated`, t("rotation_avg_gap") !== "rotation_avg_gap");
+  }
+  setLang(savedLang);
 }

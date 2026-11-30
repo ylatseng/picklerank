@@ -249,6 +249,7 @@ export default function Players({players,state,set,nav,theme,isAdmin,user,setUse
                 <Sel 
                   opts={[
                     { value: 'starred', label: t("sort_starred") },
+                    { value: 'rating', label: t("sort_rating") },
                     { value: 'games', label: t("sort_games") },
                     { value: 'name', label: t("sort_fn") }
                   ]} 
@@ -351,6 +352,11 @@ export default function Players({players,state,set,nav,theme,isAdmin,user,setUse
                             ✏️
                           </button>
                         )}
+                      </div>
+                      <div style={{fontSize: 11*z, color: theme.sub, marginTop: 2*z, display: "flex", alignItems: "center", gap: 4*z, fontVariantNumeric: "tabular-nums"}}>
+                        <span style={{color: ratingColor(p.ratingDoubles || DEFAULT_RATING), fontWeight: 700}}>D {(p.ratingDoubles || DEFAULT_RATING).toFixed(3)}</span>
+                        <span style={{opacity: 0.5}}>·</span>
+                        <span style={{color: ratingColor(p.ratingSingles || DEFAULT_RATING), fontWeight: 700}}>S {(p.ratingSingles || DEFAULT_RATING).toFixed(3)}</span>
                       </div>
                       {p.notes && (
                         <div style={{fontSize: 11*z, color: theme.sub, marginTop: 4*z, display: 'flex', alignItems: 'center', gap: 4*z, overflow:"hidden"}}>

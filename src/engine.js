@@ -232,6 +232,15 @@ export function sortLeaderboard(players, format, opts = {}) {
     if (gamesB === 0 && gamesA > 0) return -1;
     const rateA = format === "singles" ? (a.ratingSingles || 3) : (a.ratingDoubles || 3);
     const rateB = format === "singles" ? (b.ratingSingles || 3) : (b.ratingDoubles || 3);
+    // When ratings match to 2 decimal places, break ties by higher format point differential
+    const r2A = Math.round(rateA * 100);
+    const r2B = Math.round(rateB * 100);
+    if (r2A !== r2B) return rateB - rateA;
+    const diffA = format === "singles" ? a.ptDiffSingles : a.ptDiffDoubles;
+    const diffB = format === "singles" ? b.ptDiffSingles : b.ptDiffDoubles;
+    if (diffA != null && diffB != null && diffA !== diffB) return diffB - diffA;
+    if (diffA != null && diffB == null) return -1;
+    if (diffA == null && diffB != null) return 1;
     if (rateA !== rateB) return rateB - rateA;
     return (b.gamesPlayed || 0) - (a.gamesPlayed || 0);
   });
@@ -318,16 +327,16 @@ export function replayAllMatches(players = [], matches = []) {
     
     const avg = ids => ids.reduce((s, id) => s + (currentPool[id] ?? DEFAULT_RATING), 0) / Math.max(1, ids.length);
     const rA = avg(t1ids), rB = avg(t2ids);
-    const exp0 = calcExpected(rA, rB);
     const act0 = match.winnerTeam === 0 ? 1 : 0;
     const margin = calcScoreMargin(match.games, match.winnerTeam);
     
     const deltas = {}, kFactors = {};
     allIds.forEach(id => {
       const isT1 = t1ids.includes(id);
-      const exp = isT1 ? exp0 : 1 - exp0;
-      const act = isT1 ? act0 : 1 - act0;
       const old = currentPool[id] ?? DEFAULT_RATING;
+      const oppAvg = isT1 ? rB : rA;
+      const exp = calcExpected(old, oppAvg);
+      const act = isT1 ? act0 : 1 - act0;
       const matchesSoFar = (historyPool[id]?.length || 1) - 1; // matches in THIS discipline before this one
       const kF = dynamicKFactor(matchesSoFar);
       const nr = updateRating(old, exp, act, margin, kF);
@@ -357,146 +366,179 @@ export function replayAllMatches(players = [], matches = []) {
 }
 
 export function computeStats(players = [], matches = []) {
-  return players.map(p => {
-    const my = matches.filter(m => m.teams?.flat().includes(p.id));
-    const mySingles = my.filter(m => m.type === "singles");
-    const myDoubles = my.filter(m => m.type === "doubles");
-
-    const getRecord = (arr) => {
-       const w = arr.filter(m => m.teams[m.winnerTeam]?.includes(p.id)).length;
-       return { played: arr.length, wins: w, losses: arr.length - w };
-    };
-
-    const overall = getRecord(my);
-    const singles = getRecord(mySingles);
-    const doubles = getRecord(myDoubles);
-    
-    let streak = 0, streakType = null;
-    for (let i = my.length-1; i >= 0; i--) {
-      const m = my[i], won = m.teams[m.winnerTeam]?.includes(p.id);
-      if (streakType === null) streakType = won ? "W" : "L";
-      if ((won && streakType==="W") || (!won && streakType==="L")) streak++; else break;
+  // Single pass over matches: bucket each match to its unique participants — O(players + matches)
+  const buckets = new Map();
+  for (let i = 0; i < players.length; i++) {
+    buckets.set(players[i].id, []);
+  }
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    const teams = m?.teams;
+    if (!Array.isArray(teams)) continue;
+    const seen = new Set();
+    for (let ti = 0; ti < teams.length; ti++) {
+      const team = teams[ti];
+      if (!Array.isArray(team)) continue;
+      for (let pi = 0; pi < team.length; pi++) {
+        const pid = team[pi];
+        if (seen.has(pid)) continue;
+        seen.add(pid);
+        const bucket = buckets.get(pid);
+        if (bucket) bucket.push(m);
+      }
     }
+  }
 
-    // Longest win / loss streaks — computed overall and per format. `my`,
-    // `mySingles`, and `myDoubles` are already in chronological order, so a
-    // single forward pass per list is enough.
-    const longestStreaks = arr => {
-      let lw = 0, ll = 0, cw = 0, cl = 0;
-      arr.forEach(m => {
-        if (m.teams[m.winnerTeam]?.includes(p.id)) { cw++; cl = 0; if (cw > lw) lw = cw; }
-        else { cl++; cw = 0; if (cl > ll) ll = cl; }
-      });
-      return { win: lw, loss: ll };
-    };
-    const streaksOverall = longestStreaks(my);
-    const streaksSingles = longestStreaks(mySingles);
-    const streaksDoubles = longestStreaks(myDoubles);
+  return players.map(p => {
+    const pid = p.id;
+    const my = buckets.get(pid) || [];
+
+    let overallPlayed = 0, overallWins = 0;
+    let singlesPlayed = 0, singlesWins = 0;
+    let doublesPlayed = 0, doublesWins = 0;
+
+    let streak = 0, streakType = null;
+    let lwO = 0, llO = 0, cwO = 0, clO = 0;
+    let lwS = 0, llS = 0, cwS = 0, clS = 0;
+    let lwD = 0, llD = 0, cwD = 0, clD = 0;
 
     let bestWinDelta = 0, bestWinMatch = null;
-    const teammateStats = {}, opponentStats = {}; 
+    const teammateStats = {}, opponentStats = {};
 
-    my.forEach(m => {
-      const isWin = m.teams[m.winnerTeam]?.includes(p.id);
-      const myTeam = m.teams[0]?.includes(p.id) ? m.teams[0] : m.teams[1];
-      const oppTeam = m.teams[0]?.includes(p.id) ? m.teams[1] : m.teams[0];
-      const myTeamIndex = m.teams[0]?.includes(p.id) ? 0 : 1;
+    let totalPtsFor = 0, totalPtsAgainst = 0;
+    let singlesPtsFor = 0, singlesPtsAgainst = 0, singlesGameCount = 0;
+    let doublesPtsFor = 0, doublesPtsAgainst = 0, doublesGameCount = 0;
+
+    let lastSinglesDate = null;
+    let lastDoublesDate = null;
+
+    // Single chronological pass over this player's own matches
+    for (let i = 0; i < my.length; i++) {
+      const m = my[i];
+      const isWin = Boolean(m.teams[m.winnerTeam]?.includes(pid));
+      const inTeam0 = Boolean(m.teams[0]?.includes(pid));
+      const myTeam = inTeam0 ? m.teams[0] : m.teams[1];
+      const oppTeam = inTeam0 ? m.teams[1] : m.teams[0];
+      const myTeamIndex = inTeam0 ? 0 : 1;
+
+      overallPlayed++;
+      if (isWin) {
+        overallWins++;
+        if (streakType === "W") streak++; else { streakType = "W"; streak = 1; }
+        cwO++; clO = 0; if (cwO > lwO) lwO = cwO;
+      } else {
+        if (streakType === "L") streak++; else { streakType = "L"; streak = 1; }
+        clO++; cwO = 0; if (clO > llO) llO = clO;
+      }
+
+      if (m.type === "singles") {
+        singlesPlayed++;
+        lastSinglesDate = m.date;
+        if (isWin) { singlesWins++; cwS++; clS = 0; if (cwS > lwS) lwS = cwS; }
+        else       { clS++; cwS = 0; if (clS > llS) llS = clS; }
+      } else if (m.type === "doubles") {
+        doublesPlayed++;
+        lastDoublesDate = m.date;
+        if (isWin) { doublesWins++; cwD++; clD = 0; if (cwD > lwD) lwD = cwD; }
+        else       { clD++; cwD = 0; if (clD > llD) llD = clD; }
+      }
 
       let gW = 0, gL = 0;
-      m.games?.forEach(g => { if(g.winner === myTeamIndex) gW++; else gL++; });
-
-      myTeam?.forEach(tid => {
-        if (tid !== p.id) {
-          if(!teammateStats[tid]) teammateStats[tid] = {mW:0, mL:0, gW:0, gL:0};
-          if(isWin) teammateStats[tid].mW++; else teammateStats[tid].mL++;
-          teammateStats[tid].gW += gW; teammateStats[tid].gL += gL;
+      const games = m.games;
+      if (games) {
+        for (let gi = 0; gi < games.length; gi++) {
+          const g = games[gi];
+          if (g.winner === myTeamIndex) gW++; else gL++;
+          if (g.a === "" || g.b === "" || g.a == null || g.b == null) continue;
+          const aPts = Number(g.a);
+          const bPts = Number(g.b);
+          if (!Number.isFinite(aPts) || !Number.isFinite(bPts)) continue;
+          const myPts  = myTeamIndex === 0 ? aPts : bPts;
+          const oppPts = myTeamIndex === 0 ? bPts : aPts;
+          totalPtsFor += myPts; totalPtsAgainst += oppPts;
+          if (m.type === "singles") { singlesPtsFor += myPts; singlesPtsAgainst += oppPts; singlesGameCount++; }
+          else                      { doublesPtsFor += myPts; doublesPtsAgainst += oppPts; doublesGameCount++; }
         }
-      });
-
-      oppTeam?.forEach(oid => {
-        if(!opponentStats[oid]) opponentStats[oid] = {mW:0, mL:0, gW:0, gL:0};
-        if(isWin) opponentStats[oid].mW++; else opponentStats[oid].mL++;
-        opponentStats[oid].gW += gW; opponentStats[oid].gL += gL;
-      });
-      
-      if (isWin) {
-        oppTeam?.forEach(oid => {
-          const snap = m.ratingSnaps?.[oid], mine = m.ratingSnaps?.[p.id];
-          if (snap && mine && snap-mine > bestWinDelta) { bestWinDelta = snap-mine; bestWinMatch = m; }
-        });
       }
-    });
 
-    let bestPartner = null, bestPartnerWinPct = -1, bestPartnerMatches = 0, bestPartnerRecord = "", bestPartnerGamePct = -1;
-    let worstPartner = null, worstPartnerWinPct = 2, worstPartnerMatches = 0, worstPartnerRecord = "", worstPartnerGamePct = 2;
+      if (myTeam) {
+        for (let ti = 0; ti < myTeam.length; ti++) {
+          const tid = myTeam[ti];
+          if (tid !== pid) {
+            let ts = teammateStats[tid];
+            if (!ts) ts = teammateStats[tid] = { mW: 0, mL: 0, gW: 0, gL: 0 };
+            if (isWin) ts.mW++; else ts.mL++;
+            ts.gW += gW; ts.gL += gL;
+          }
+        }
+      }
+
+      if (oppTeam) {
+        for (let oi = 0; oi < oppTeam.length; oi++) {
+          const oid = oppTeam[oi];
+          let os = opponentStats[oid];
+          if (!os) os = opponentStats[oid] = { mW: 0, mL: 0, gW: 0, gL: 0 };
+          if (isWin) os.mW++; else os.mL++;
+          os.gW += gW; os.gL += gL;
+          if (isWin) {
+            const snap = m.ratingSnaps?.[oid], mine = m.ratingSnaps?.[pid];
+            if (snap && mine && snap - mine > bestWinDelta) { bestWinDelta = snap - mine; bestWinMatch = m; }
+          }
+        }
+      }
+    }
+
+    let bestPartner = null, bestPartnerWinPct = -1, bestPartnerRecord = "", bestPartnerGamePct = -1;
+    let worstPartner = null, worstPartnerWinPct = 2, worstPartnerRecord = "", worstPartnerGamePct = 2;
     for (const [tid, stats] of Object.entries(teammateStats)) {
       const total = stats.mW + stats.mL, pct = stats.mW / total, gamePct = stats.gW / ((stats.gW + stats.gL) || 1);
       if (total >= 2) {
         if (pct > bestPartnerWinPct || (pct === bestPartnerWinPct && gamePct > bestPartnerGamePct)) {
-          bestPartnerWinPct = pct; bestPartnerMatches = total; bestPartner = tid; bestPartnerGamePct = gamePct; bestPartnerRecord = `${stats.mW}W - ${stats.mL}L`;
+          bestPartnerWinPct = pct; bestPartner = tid; bestPartnerGamePct = gamePct; bestPartnerRecord = `${stats.mW}W - ${stats.mL}L`;
         }
         if (pct < worstPartnerWinPct || (pct === worstPartnerWinPct && gamePct < worstPartnerGamePct)) {
-          worstPartnerWinPct = pct; worstPartnerMatches = total; worstPartner = tid; worstPartnerGamePct = gamePct; worstPartnerRecord = `${stats.mW}W - ${stats.mL}L`;
+          worstPartnerWinPct = pct; worstPartner = tid; worstPartnerGamePct = gamePct; worstPartnerRecord = `${stats.mW}W - ${stats.mL}L`;
         }
       }
     }
 
-    let nemesis = null, nemesisWinPct = 2, nemesisMatches = 0, nemesisRecord = "", nemesisGamePct = 2;
-    let easyTarget = null, easyTargetWinPct = -1, easyTargetMatches = 0, easyTargetRecord = "", easyTargetGamePct = -1;
+    let nemesis = null, nemesisWinPct = 2, nemesisRecord = "", nemesisGamePct = 2;
+    let easyTarget = null, easyTargetWinPct = -1, easyTargetRecord = "", easyTargetGamePct = -1;
     for (const [oid, stats] of Object.entries(opponentStats)) {
       const total = stats.mW + stats.mL, pct = stats.mW / total, gamePct = stats.gW / ((stats.gW + stats.gL) || 1);
       if (total >= 2) {
         if (pct < nemesisWinPct || (pct === nemesisWinPct && gamePct < nemesisGamePct)) {
-           nemesisWinPct = pct; nemesisMatches = total; nemesis = oid; nemesisGamePct = gamePct; nemesisRecord = `${stats.mW}W - ${stats.mL}L`;
+          nemesisWinPct = pct; nemesis = oid; nemesisGamePct = gamePct; nemesisRecord = `${stats.mW}W - ${stats.mL}L`;
         }
         if (pct > easyTargetWinPct || (pct === easyTargetWinPct && gamePct > easyTargetGamePct)) {
-           easyTargetWinPct = pct; easyTargetMatches = total; easyTarget = oid; easyTargetGamePct = gamePct; easyTargetRecord = `${stats.mW}W - ${stats.mL}L`;
+          easyTargetWinPct = pct; easyTarget = oid; easyTargetGamePct = gamePct; easyTargetRecord = `${stats.mW}W - ${stats.mL}L`;
         }
       }
     }
 
-    // ─── Point Win % ──────────────────────────────────────────────────────────
-    // Total points scored by this player's team vs total points in all their matches
-    let totalPtsFor = 0, totalPtsAgainst = 0;
-    let singlesPtsFor = 0, singlesPtsAgainst = 0;
-    let doublesPtsFor = 0, doublesPtsAgainst = 0;
-
-    my.forEach(m => {
-      const myTeamIdx = m.teams?.[0]?.includes(p.id) ? 0 : 1;
-      const oppTeamIdx = myTeamIdx === 0 ? 1 : 0;
-      (m.games || []).forEach(g => {
-        if (isNaN(g.a) || isNaN(g.b)) return;
-        const myPts  = myTeamIdx === 0 ? g.a : g.b;
-        const oppPts = myTeamIdx === 0 ? g.b : g.a;
-        totalPtsFor     += myPts;  totalPtsAgainst += oppPts;
-        if (m.type === "singles") { singlesPtsFor += myPts; singlesPtsAgainst += oppPts; }
-        else                      { doublesPtsFor += myPts; doublesPtsAgainst += oppPts; }
-      });
-    });
-
-    const ptWinPct    = (totalPtsFor + totalPtsAgainst) > 0 ? Math.round(totalPtsFor / (totalPtsFor + totalPtsAgainst) * 1000) / 10 : null;
+    const ptWinPct        = (totalPtsFor + totalPtsAgainst) > 0 ? Math.round(totalPtsFor / (totalPtsFor + totalPtsAgainst) * 1000) / 10 : null;
     const singlesPtWinPct = (singlesPtsFor + singlesPtsAgainst) > 0 ? Math.round(singlesPtsFor / (singlesPtsFor + singlesPtsAgainst) * 1000) / 10 : null;
     const doublesPtWinPct = (doublesPtsFor + doublesPtsAgainst) > 0 ? Math.round(doublesPtsFor / (doublesPtsFor + doublesPtsAgainst) * 1000) / 10 : null;
+    const ptDiffSingles   = singlesGameCount > 0 ? (singlesPtsFor - singlesPtsAgainst) / singlesGameCount : null;
+    const ptDiffDoubles   = doublesGameCount > 0 ? (doublesPtsFor - doublesPtsAgainst) / doublesGameCount : null;
 
-    // ─── Rating Confidence ────────────────────────────────────────────────────
-    const lastSinglesDate = mySingles.length ? mySingles[mySingles.length - 1]?.date : null;
-    const lastDoublesDate = myDoubles.length ? myDoubles[myDoubles.length - 1]?.date : null;
-    const singlesConfidence = ratingConfidence(singles.played, lastSinglesDate);
-    const doublesConfidence = ratingConfidence(doubles.played, lastDoublesDate);
-    const overallConfidence = ratingConfidence(overall.played, my.length ? my[my.length-1]?.date : null);
+    const lastMatchDate = my.length ? my[my.length - 1]?.date : null;
+    const singlesConfidence = ratingConfidence(singlesPlayed, lastSinglesDate);
+    const doublesConfidence = ratingConfidence(doublesPlayed, lastDoublesDate);
+    const overallConfidence = ratingConfidence(overallPlayed, lastMatchDate);
 
-    return { ...p, 
-      gamesPlayed: overall.played || 0, wins: overall.wins || 0, losses: overall.losses || 0, winPct: overall.played ? Math.round((overall.wins/overall.played)*100) : null,
-      singlesPlayed: singles.played || 0, singlesWins: singles.wins || 0, singlesLosses: singles.losses || 0,
-      doublesPlayed: doubles.played || 0, doublesWins: doubles.wins || 0, doublesLosses: doubles.losses || 0,
-      ptWinPct, singlesPtWinPct, doublesPtWinPct,
+    return { ...p,
+      gamesPlayed: overallPlayed || 0, wins: overallWins || 0, losses: (overallPlayed - overallWins) || 0, winPct: overallPlayed ? Math.round((overallWins / overallPlayed) * 100) : null,
+      singlesPlayed: singlesPlayed || 0, singlesWins: singlesWins || 0, singlesLosses: (singlesPlayed - singlesWins) || 0,
+      doublesPlayed: doublesPlayed || 0, doublesWins: doublesWins || 0, doublesLosses: (doublesPlayed - doublesWins) || 0,
+      ptWinPct, singlesPtWinPct, doublesPtWinPct, ptDiffSingles, ptDiffDoubles,
       singlesConfidence, doublesConfidence, overallConfidence,
-      lastMatchDate: my.length ? my[my.length-1]?.date : null,
+      lastMatchDate,
       lastSinglesDate, lastDoublesDate,
       streak: streak || 0, streakType: streakType || null,
-      longestWinStreak: streaksOverall.win || 0, longestLossStreak: streaksOverall.loss || 0,
-      longestWinStreakSingles: streaksSingles.win || 0, longestLossStreakSingles: streaksSingles.loss || 0,
-      longestWinStreakDoubles: streaksDoubles.win || 0, longestLossStreakDoubles: streaksDoubles.loss || 0,
+      longestWinStreak: lwO || 0, longestLossStreak: llO || 0,
+      longestWinStreakSingles: lwS || 0, longestLossStreakSingles: llS || 0,
+      longestWinStreakDoubles: lwD || 0, longestLossStreakDoubles: llD || 0,
       bestWinDelta: bestWinDelta || 0, bestWinMatch: bestWinMatch || null,
       bestPartner, bestPartnerWinPct, bestPartnerRecord, worstPartner, worstPartnerWinPct, worstPartnerRecord,
       nemesis, nemesisWinPct, nemesisRecord, easyTarget, easyTargetWinPct, easyTargetRecord
@@ -1186,23 +1228,41 @@ export function computePartnerMatrix(matches) {
   return stats;
 }
 
+// Shared single points tally helper for Session, Rotation, and Event summaries
+function tallyPlayerPoints(matches) {
+  const pts = {};
+  const touch = id => (pts[id] = pts[id] || { pointsFor: 0, pointsAgainst: 0 });
+  (matches || []).forEach(m => {
+    if (!m.teams) return;
+    (m.games || []).forEach(gm => {
+      (m.teams[0] || []).forEach(pid => { if (pid) { touch(pid).pointsFor += gm.a || 0; touch(pid).pointsAgainst += gm.b || 0; } });
+      (m.teams[1] || []).forEach(pid => { if (pid) { touch(pid).pointsFor += gm.b || 0; touch(pid).pointsAgainst += gm.a || 0; } });
+    });
+  });
+  return pts;
+}
+
 // ─── Feature: Session Summary ─────────────────────────────────────────────────
-// Given 3 just-logged matches and the full post-session derived players array,
-// computes a rich summary for the recap card.
+// Given just-logged matches and the full post-session derived players array,
+// computes a rich summary for the recap card (reused by SessionMode & RotationMode).
 export function computeSessionSummary(sessionMatches, preMatchPlayers, postMatchPlayers) {
   const getName = id => postMatchPlayers.find(p => p.id === id)?.name ?? "Deleted User";
   const getPost = id => postMatchPlayers.find(p => p.id === id);
   const getPre  = id => preMatchPlayers.find(p => p.id === id);
   const allIds  = [...new Set(sessionMatches.flatMap(m => m.teams.flat()))];
+  const ptsMap  = tallyPlayerPoints(sessionMatches);
 
-  // Per-player session W/L and rating delta
+  // Per-player session W/L, pointsFor/pointsAgainst/diff, and rating delta
   const playerStats = allIds.map(id => {
     const wins   = sessionMatches.filter(m => m.teams[m.winnerTeam].includes(id)).length;
     const losses = sessionMatches.filter(m => m.teams[m.winnerTeam === 0 ? 1 : 0].includes(id)).length;
     const preRating  = getPre(id)?.ratingDoubles  ?? DEFAULT_RATING;
     const postRating = getPost(id)?.ratingDoubles ?? DEFAULT_RATING;
     const delta = postRating - preRating;
-    return { id, name: getName(id), wins, losses, preRating, postRating, delta };
+    const pointsFor = ptsMap[id]?.pointsFor || 0;
+    const pointsAgainst = ptsMap[id]?.pointsAgainst || 0;
+    const diff = pointsFor - pointsAgainst;
+    return { id, name: getName(id), wins, losses, pointsFor, pointsAgainst, diff, preRating, postRating, delta };
   });
 
   // MVP = most wins; tiebreak = most rating gain
@@ -1263,6 +1323,7 @@ export function groupMatchesIntoEvents(matches, players) {
     const sortedMatches = [...g.matches].sort((a, b) => new Date(a.date) - new Date(b.date));
 
     // Per-player W/L, net rating delta, and point differential across the event
+    const ptsMap = tallyPlayerPoints(sortedMatches);
     const record = {};
     const touch = id => (record[id] = record[id] || { wins: 0, losses: 0, ratingDelta: 0, singlesDelta: 0, doublesDelta: 0, singlesPlayed: 0, doublesPlayed: 0, pointsFor: 0, pointsAgainst: 0 });
     sortedMatches.forEach(m => {
@@ -1282,10 +1343,10 @@ export function groupMatchesIntoEvents(matches, players) {
         touch(pid).ratingDelta += d;
         if (isSingles) touch(pid).singlesDelta += d; else touch(pid).doublesDelta += d;
       });
-      (m.games || []).forEach(gm => {
-        (m.teams[0] || []).forEach(pid => { if (pid) { touch(pid).pointsFor += gm.a || 0; touch(pid).pointsAgainst += gm.b || 0; } });
-        (m.teams[1] || []).forEach(pid => { if (pid) { touch(pid).pointsFor += gm.b || 0; touch(pid).pointsAgainst += gm.a || 0; } });
-      });
+    });
+    Object.entries(ptsMap).forEach(([pid, p]) => {
+      touch(pid).pointsFor = p.pointsFor;
+      touch(pid).pointsAgainst = p.pointsAgainst;
     });
     const playerRows = Object.entries(record)
       .map(([pid, rec]) => ({ pid, name: getName(pid), ...rec, diff: rec.pointsFor - rec.pointsAgainst }))

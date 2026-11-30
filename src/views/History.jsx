@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { t, fmtDate, fmtDelta, sortOptionsAlpha, detectRematches, getLang, isPlayerActive, toYYYYMMDD, groupMatchesIntoEvents } from '../engine.js';
+import { t, fmtDate, fmtDelta, sortOptionsAlpha, detectRematches, getLang, isPlayerActive, toYYYYMMDD, groupMatchesIntoEvents, computeMatchOfDay } from '../engine.js';
 import { makeS } from '../styles.js';
 import { Sec, CollapsibleSec, Empty, ConfirmInline, Sel, MatchCard, MatchEditModal } from '../components/Shared.jsx';
 
@@ -52,9 +52,99 @@ function EventSummaryCard({ group, theme, z, isOpen, onToggle }) {
   );
 }
 
+function fmtPtDiff2(val) {
+  if (val == null || !Number.isFinite(val)) return null;
+  const r = Math.round(val * 100) / 100;
+  return r > 0 ? `+${r.toFixed(2)}` : r < 0 ? `−${Math.abs(r).toFixed(2)}` : "+0.00";
+}
+function fmtPtDiffInt(val) {
+  return val > 0 ? `+${val}` : val < 0 ? `−${Math.abs(val)}` : "+0";
+}
+function ptDiffColor(val, theme) {
+  const r = Math.round((val || 0) * 100) / 100;
+  return r > 0 ? "#50c878" : r < 0 ? "#e05050" : theme.sub;
+}
+
+// Daily point-differential highlights: signed-in user's hero average diff
+// and per-game differential bar strip.
+function DailyDiffOverview({ summary, myPlayerId, theme, z }) {
+  const myRow = myPlayerId ? (summary.allPlayerRows || summary.playerRows || []).find(r => r.pid === myPlayerId && r.ptGames > 0) : null;
+  const bars = myRow?.gameDiffs?.length ? myRow.gameDiffs : (summary.allGameDiffs || []);
+  const maxAbs = Math.max(1, ...bars.map(b => Math.abs(b.diff)));
+  const heroText = myRow ? fmtPtDiff2(myRow.avgPtDiff) : null;
+
+  return (
+    <div style={{marginBottom: 12*z}}>
+      {heroText && (
+        <div style={{
+          background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: 10*z,
+          padding: `${10*z}px ${12*z}px`, marginBottom: 10*z, textAlign: "center"
+        }}>
+          <div style={{fontSize: 10*z, color: theme.sub, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.5px"}}>
+            {t("daily_avg_diff") || "Daily Avg +/-"} · {myRow.name}
+          </div>
+          <div style={{fontSize: 24*z, fontWeight: 800, color: ptDiffColor(myRow.avgPtDiff, theme), fontVariantNumeric: "tabular-nums", marginTop: 2*z}}>
+            {heroText}
+          </div>
+          <div style={{fontSize: 10*z, color: theme.sub, marginTop: 1*z}}>
+            {myRow.ptGames} {t("games_lbl") || "games"}
+          </div>
+        </div>
+      )}
+
+      {bars.length > 0 && (
+        <div style={{
+          background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: 10*z,
+          padding: `${8*z}px ${10*z}px`
+        }}>
+          <div style={{display: "flex", alignItems: "center", gap: 4*z, overflowX: "auto", paddingBottom: 2*z}}>
+            {bars.map((b, idx) => {
+              const isPos = b.diff > 0;
+              const isNeg = b.diff < 0;
+              const barH = Math.max(4*z, Math.round((Math.abs(b.diff) / maxAbs) * 26*z));
+              const col = isPos ? "#50c878" : isNeg ? "#e05050" : theme.sub;
+              return (
+                <div
+                  key={`${b.matchId}-${idx}`}
+                  title={`G${idx + 1}: ${b.score} (${fmtPtDiffInt(b.diff)})`}
+                  style={{
+                    flex: "1 0 22px", maxWidth: 36*z, display: "flex", flexDirection: "column",
+                    alignItems: "center", fontVariantNumeric: "tabular-nums"
+                  }}
+                >
+                  <div style={{height: 38*z, display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "center", width: "100%"}}>
+                    {isPos && (
+                      <>
+                        <span style={{fontSize: 9*z, fontWeight: 700, color: col, lineHeight: 1, marginBottom: 2*z}}>{fmtPtDiffInt(b.diff)}</span>
+                        <div style={{width: "70%", minWidth: 8*z, height: barH, background: col, borderRadius: `${3*z}px ${3*z}px 0 0`}} />
+                      </>
+                    )}
+                  </div>
+                  <div style={{width: "100%", height: 1, background: theme.border}} />
+                  <div style={{height: 38*z, display: "flex", flexDirection: "column", justifyContent: "flex-start", alignItems: "center", width: "100%"}}>
+                    {isNeg && (
+                      <>
+                        <div style={{width: "70%", minWidth: 8*z, height: barH, background: col, borderRadius: `0 0 ${3*z}px ${3*z}px`}} />
+                        <span style={{fontSize: 9*z, fontWeight: 700, color: col, lineHeight: 1, marginTop: 2*z}}>{fmtPtDiffInt(b.diff)}</span>
+                      </>
+                    )}
+                    {!isPos && !isNeg && (
+                      <span style={{fontSize: 9*z, color: theme.sub, marginTop: 2*z}}>0</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Shared rendering for both Daily and Monthly summary cards — totals line
-// plus a per-player W-L + net rating change list.
-function SummaryCard({ summary, theme, z }) {
+// plus a per-player W-L + net rating change list (and daily avg PD on Daily).
+function SummaryCard({ summary, theme, z, showPtDiff = false }) {
   return (
     <>
       <div style={{ fontSize: 13*z, color: theme.sub, marginBottom: 12*z }}>
@@ -73,13 +163,14 @@ function SummaryCard({ summary, theme, z }) {
           const dDelta = fmtDelta(row.doublesDelta || 0);
           const legacy = !playedS && !playedD && (row.ratingDelta || 0) !== 0;
           const legacyDelta = fmtDelta(row.ratingDelta || 0);
+          const rowPtDiffText = showPtDiff ? fmtPtDiff2(row.avgPtDiff) : null;
           return (
             <div key={row.pid} style={{
               display: "flex", justifyContent: "space-between", alignItems: "flex-start",
               padding: `${8*z}px 0`, borderBottom: `1px solid ${theme.border}`, gap: 10*z
             }}>
               <span style={{ fontSize: 14*z, color: theme.text, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.name}</span>
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2*z, flexShrink: 0 }}>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2*z, flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>
                 <span style={{
                   fontSize: 13*z, fontWeight: 700,
                   color: row.wins >= row.losses ? "#50c878" : "#e05050"
@@ -89,17 +180,23 @@ function SummaryCard({ summary, theme, z }) {
                 {playedS && (
                   <span style={{ fontSize: 11*z, fontWeight: 700, color: sDelta.color, whiteSpace: "nowrap" }}
                     title={t("overview_singles") || "Singles"}>
-                    <span style={{ color: theme.sub, fontWeight: 700 }}>S </span>{sDelta.text}
+                    <span style={{ color: theme.sub, fontWeight: 700 }}>S: </span>{sDelta.text}
                   </span>
                 )}
                 {playedD && (
                   <span style={{ fontSize: 11*z, fontWeight: 700, color: dDelta.color, whiteSpace: "nowrap" }}
                     title={t("overview_doubles") || "Doubles"}>
-                    <span style={{ color: theme.sub, fontWeight: 700 }}>D </span>{dDelta.text}
+                    <span style={{ color: theme.sub, fontWeight: 700 }}>D: </span>{dDelta.text}
                   </span>
                 )}
                 {legacy && (
                   <span style={{ fontSize: 11*z, fontWeight: 700, color: legacyDelta.color }}>{legacyDelta.text}</span>
+                )}
+                {rowPtDiffText && (
+                  <span style={{ fontSize: 11*z, fontWeight: 700, color: ptDiffColor(row.avgPtDiff, theme), whiteSpace: "nowrap" }}
+                    title={t("daily_avg_diff") || "Daily Avg +/-"}>
+                    <span style={{ color: theme.sub, fontWeight: 700 }}>PD: </span>{rowPtDiffText}
+                  </span>
                 )}
               </div>
             </div>
@@ -152,6 +249,10 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
   const [cursorDate, setCursorDate] = useState(() => initialDateStr ? new Date(initialDateStr) : new Date());
   const [selectedDateStr, setSelectedDateStr] = useState(initialDateStr || null); // 'YYYY-MM-DD'
   const [calendarMode, setCalendarMode] = useState("month"); // "month" | "year"
+
+  // Match of the Day — moved here from Home, keeps ‹ › day browsing unchanged
+  const [dayOffset, setDayOffset] = useState(0);
+  const motd = useMemo(() => computeMatchOfDay(matches, players, dayOffset), [matches, players, dayOffset]);
   // Which tab is active in the combined Monthly/Daily/Events summary card.
   // Jumps to "daily" the moment a specific day is selected (most relevant
   // context for what you just tapped), and back to "monthly" when it's
@@ -281,12 +382,20 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
     if (!matchList || matchList.length === 0) return null;
     const totalGames = matchList.reduce((sum, m) => sum + (m.games?.length || 0), 0);
 
-    const record = {}; // playerId -> {wins, losses, ratingDelta, singles/doubles splits}
+    // Process chronologically so per-game differential bar strips read left-to-right
+    const chronoMatches = [...matchList].sort((a, b) => {
+      const dd = new Date(a.date) - new Date(b.date);
+      return dd !== 0 ? dd : String(a.id).localeCompare(String(b.id));
+    });
+
+    const record = {}; // playerId -> {wins, losses, ratingDelta, singles/doubles splits, ptDiff}
     const touch = pid => (record[pid] = record[pid] || {
       wins: 0, losses: 0, ratingDelta: 0,
       singlesDelta: 0, doublesDelta: 0, singlesPlayed: 0, doublesPlayed: 0,
+      ptsDiffSum: 0, ptGames: 0, gameDiffs: [],
     });
-    matchList.forEach(m => {
+    const allGameDiffs = [];
+    chronoMatches.forEach(m => {
       if (m.winnerTeam == null || !m.teams) return;
       const loseIdx = m.winnerTeam === 0 ? 1 : 0;
       const isSingles = m.type === "singles";
@@ -295,6 +404,29 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
       [...(m.teams[0] || []), ...(m.teams[1] || [])].forEach(pid => {
         if (!pid) return;
         if (isSingles) touch(pid).singlesPlayed++; else touch(pid).doublesPlayed++;
+      });
+      // Accumulate per-game point differential for each participant
+      (m.games || []).forEach(g => {
+        if (!g) return;
+        const a = Number(g.a), b = Number(g.b);
+        if (!Number.isFinite(a) || !Number.isFinite(b)) return;
+        (m.teams[0] || []).forEach(pid => {
+          if (!pid) return;
+          const r = touch(pid);
+          r.ptsDiffSum += (a - b);
+          r.ptGames++;
+          r.gameDiffs.push({ diff: a - b, score: `${a}–${b}`, matchId: m.id });
+        });
+        (m.teams[1] || []).forEach(pid => {
+          if (!pid) return;
+          const r = touch(pid);
+          r.ptsDiffSum += (b - a);
+          r.ptGames++;
+          r.gameDiffs.push({ diff: b - a, score: `${b}–${a}`, matchId: m.id });
+        });
+        const wPts = m.winnerTeam === 1 ? b : a;
+        const lPts = m.winnerTeam === 1 ? a : b;
+        allGameDiffs.push({ diff: wPts - lPts, score: `${wPts}–${lPts}`, matchId: m.id });
       });
       // ratingDeltas is computed once per match by the replay engine. A
       // singles match moves ratingSingles; a doubles match moves ratingDoubles
@@ -305,8 +437,13 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
         if (isSingles) touch(pid).singlesDelta += delta; else touch(pid).doublesDelta += delta;
       });
     });
-    const playerRows = Object.entries(record)
-      .map(([pid, rec]) => ({ pid, name: getName(pid), ...rec }))
+    const allPlayerRows = Object.entries(record).map(([pid, rec]) => ({
+      pid,
+      name: getName(pid),
+      ...rec,
+      avgPtDiff: rec.ptGames > 0 ? rec.ptsDiffSum / rec.ptGames : null,
+    }));
+    const playerRows = allPlayerRows
       // Same visibility rule as Rankings — a player hidden there (by
       // inactivity, low games-played, or a manual admin override) is hidden
       // here too, for consistency. Uses the overall (non-format-specific)
@@ -332,7 +469,7 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
       .map(([key, count]) => `${modeLabel(key)} ×${count}`)
       .join(" · ");
 
-    return { totalMatches: matchList.length, totalGames, playerRows, modeSummary };
+    return { totalMatches: matchList.length, totalGames, playerRows, allPlayerRows, allGameDiffs, modeSummary };
   }
 
   // Daily summary — only when a specific day is selected. finalViewMatches is
@@ -450,6 +587,83 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
         </div>
       )}
 
+      {/* --- MATCH OF THE DAY — slim card above the calendar; tap to jump to that day --- */}
+      {(matches || []).length > 0 && (() => {
+        const best = motd.best;
+        const isUpset = best && best.upsetFactor > 0.2;
+        const isTight = best && best.tightness > 0.9;
+        const motdTitle = (t("motd_sec") || "Match of the Day").replace(/^🎾\s*/, "");
+        const jumpToDay = () => {
+          if (!best?.match?.date) return;
+          const d = new Date(best.match.date);
+          if (isNaN(d.getTime())) return;
+          setCursorDate(d);
+          setSelectedDateStr(toYYYYMMDD(d));
+          setCalendarMode("month");
+        };
+        return (
+          <div
+            onClick={best ? jumpToDay : undefined}
+            style={{
+              background: theme.card,
+              border: `1px solid ${theme.border}`,
+              borderRadius: 12*z,
+              padding: `${10*z}px ${12*z}px`,
+              marginBottom: 12*z,
+              cursor: best ? "pointer" : "default"
+            }}
+          >
+            <div style={{display:"flex", alignItems:"center", justifyContent:"space-between", gap:6*z, marginBottom:6*z}}>
+              <span style={{fontSize:11*z, fontWeight:700, color:theme.accent, textTransform:"uppercase", letterSpacing:"0.5px", whiteSpace:"nowrap"}}>
+                {isUpset ? "🎉" : isTight ? "😤" : "🎾"} {motdTitle}
+              </span>
+              <div style={{display:"flex", alignItems:"center", gap:4*z}}>
+                <button
+                  onClick={(e) => { e.stopPropagation(); setDayOffset(o => o - 1); }}
+                  disabled={!motd.canGoOlder}
+                  style={{background:"transparent", border:"none", cursor: motd.canGoOlder ? "pointer" : "default", opacity: motd.canGoOlder ? 1 : 0.3, fontSize:14*z, color:theme.text, padding:`0 ${6*z}px`}}
+                >‹</button>
+                <span style={{fontSize:10*z, color:theme.sub, textAlign:"center"}}>{motd.label}</span>
+                <button
+                  onClick={(e) => { e.stopPropagation(); setDayOffset(o => Math.min(0, o + 1)); }}
+                  disabled={dayOffset === 0}
+                  style={{background:"transparent", border:"none", cursor: dayOffset === 0 ? "default" : "pointer", opacity: dayOffset === 0 ? 0.3 : 1, fontSize:14*z, color:theme.text, padding:`0 ${6*z}px`}}
+                >›</button>
+              </div>
+            </div>
+            {!best ? (
+              <div style={{fontSize:11*z, color:theme.sub, textAlign:"center", padding:`${4*z}px 0`}}>
+                {t("motd_no_recent") || "No recent matches."}
+              </div>
+            ) : (
+              <>
+                <div style={{fontSize:13*z, fontWeight:700, color:theme.text, marginBottom:4*z}}>
+                  {best.winTeam.join(" & ")}
+                  <span style={{color:theme.sub, fontWeight:400}}> {t("motd_beat")} </span>
+                  {best.loseTeam.join(" & ")}
+                </div>
+                <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", gap:8*z, flexWrap:"wrap"}}>
+                  <div style={{fontSize:11*z, color:theme.sub}}>
+                    {best.match.games?.length > 0 && (
+                      <span>{t("motd_score")}: {best.match.games.map(g => `${g.a}–${g.b}`).join(", ")}</span>
+                    )}
+                    {best.upsetFactor > 0.1 && (
+                      <span style={{marginLeft:8*z, color:"#f0a830", fontWeight:600}}>
+                        🎯 +{best.upsetFactor.toFixed(2)} upset
+                      </span>
+                    )}
+                  </div>
+                  <span style={{fontSize:10*z, color:theme.sub}}>
+                    {isUpset ? `🎉 ${t("motd_upset")} · ` : isTight ? `😤 ${t("motd_tight")} · ` : ""}
+                    {new Date(best.match.date).toLocaleDateString()}
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })()}
+
       {/* --- CALENDAR WIDGET --- */}
       <Sec theme={theme}>
         <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:16*z}}>
@@ -552,7 +766,10 @@ export default function History({matches,players,nav,set,theme,isAdmin,initialPl
               </>
             )}
             {activeTab === "daily" && dailySummary && (
-              <SummaryCard summary={dailySummary} theme={theme} z={z} />
+              <>
+                <DailyDiffOverview summary={dailySummary} myPlayerId={user?.myPlayerId} theme={theme} z={z} />
+                <SummaryCard summary={dailySummary} theme={theme} z={z} showPtDiff={true} />
+              </>
             )}
             {activeTab === "events" && (
               <>

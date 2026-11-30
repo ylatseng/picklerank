@@ -37,7 +37,7 @@ function CollapseSec({ title, theme, defaultOpen = true, children }) {
   );
 }
 
-export default function StatsView({ players, matches, nav, theme }) {
+export default function StatsView({ players, matches, nav, theme, format = "doubles" }) {
   const S = makeS(theme);
   const z = theme.zoom || 1.0;
   const [selectedPartnerId, setSelectedPartnerId] = useState(null);
@@ -60,7 +60,8 @@ export default function StatsView({ players, matches, nav, theme }) {
     if (delta > biggestUpsetDelta) { biggestUpsetDelta = delta; biggestUpset = m; }
   });
 
-  const topRated = [...players].sort((a, b) => (b.ratingDoubles || 0) - (a.ratingDoubles || 0))[0];
+  const topRatingKey = format === "singles" ? "ratingSingles" : "ratingDoubles";
+  const topRated = [...players].sort((a, b) => (b[topRatingKey] || 0) - (a[topRatingKey] || 0))[0];
   const topStreak = [...players].filter(p => p.streakType === "W").sort((a, b) => (b.streak || 0) - (a.streak || 0))[0];
   const getName = id => players.find(p => p.id === id)?.name ?? "?";
 
@@ -86,7 +87,7 @@ export default function StatsView({ players, matches, nav, theme }) {
       {/* ── Records ───────────────────────────────────────────────────── */}
       <CollapseSec title={t("records_sec")} theme={theme} defaultOpen={true}>
         {mostActive && <StatRow icon="🎮" label={t("record_most_matches")} value={`${mostActive.name} (${mostActive.gamesPlayed || 0})`} theme={theme} />}
-        {topRated && <StatRow icon="🏆" label={t("record_top_rated")} value={`${topRated.name} (${(topRated.ratingDoubles || 3).toFixed(3)})`} theme={theme} />}
+        {topRated && <StatRow icon="🏆" label={t("record_top_rated")} value={`${topRated.name} (${(topRated[topRatingKey] || 3).toFixed(3)})`} theme={theme} />}
         {topStreak && topStreak.streak >= 2 && <StatRow icon="🔥" label={t("record_hot_streak")} value={`${topStreak.name} (${topStreak.streak}W)`} theme={theme} />}
         {biggestUpset && biggestUpsetDelta > 0 && (
           <div style={{ ...S.lbRow, cursor: "pointer" }} onClick={() => {

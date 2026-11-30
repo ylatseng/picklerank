@@ -1,9 +1,43 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.110";
-export const APP_UPDATED = "2026-08-31";
+export const APP_VERSION = "2.2.111";
+export const APP_UPDATED = "2026-11-29";
 
 export const RELEASES = [
+    {
+    version: "2.2.111",
+    date: "2026-11-29",
+    title: "Home Is Now Rankings Only; Legends & Stats Move to Profile; Match of the Day Moves to History",
+    changes: [
+      "✨ IMPROVED: History Daily Summary now stacks each player's labeled rating delta (S: / D:) and daily average point differential (PD:) right-aligned under their W–L record.",
+      "✨ IMPROVED: History match cards now consolidate the points and differential summary (with expandable per-game split) inside the 📊 stats panel below the ELO breakdown.",
+      "✨ IMPROVED: Rankings now hides active players below High confidence into the hidden section (with no rank number when expanded) whenever \"Rank Only High-Confidence Players\" is on, and counts both inactive/low-game and below-High-confidence players in the hidden note.",
+      "🐛 FIX: Dashboard Rankings now numbers visible players 1..N with no gaps, matching Profile's Your Rank (hidden players no longer hold a rank number).",
+      "✨ IMPROVED: Doubles rating deltas now compute each partner's expected score from their own rating against the opponents' average (matching the ELO Breakdown display), while Singles remains byte-identical.",
+      "✨ IMPROVED: Home now shows only Rankings and ratings — a Your Rank card on top (your rank, rating, trend, next milestone, and rating-milestone celebration), the leaderboard, and the Week/Month rating-gain podiums. Match of the Day has moved to the top of History where tapping the card jumps the calendar to that day.",
+      "✨ IMPROVED: Legends and Group Stats are now slim link rows at the bottom of your own Profile instead of header icons on Home.",
+      "🐛 FIX: LogMatch custom doubles team names are now trimmed and saved onto the match instead of being discarded, and History match cards show the saved team names with the players listed underneath.",
+      "🐛 FIX: Diagnostics no longer logs uncaught errors and rejected promises that come from third-party browser extensions.",
+      "🐛 FIX: Firestore initialization now disables Fetch streams so long-polling requests don't abort in some environments.",
+      "🐛 FIX: Restored the 30-second Undo toast after logging from any match mode or Quick Log (rendered above the Quick Log modal so the person who just logged a match can undo it immediately, and removed the misleading \"Undo below\" text from Quick Log's banner).",
+      "🐛 FIX: Quick Log now validates pickleball scores (first to 11, win by 2) in both Custom and Session tabs, naming the offending round in Session mode.",
+      "✨ IMPROVED: Optional doubles team names can now be entered and saved in Session, King of the Court, Tournament, and both Quick Log tabs (trimmed, blank saved as null, singles always null).",
+      "✨ IMPROVED: Quick Log now defaults to Doubles when opened without a prefill, spaces Session matches 1 second apart to match Session mode, and only shows the Settings hint to admins.",
+      "✨ NEW: Rotation mode in Matches — supports 4–24 players across 1–6 courts with time-derived rounds (never asks for rounds) and 4 scheduling modes: Repeat (fair cycle with rematches), Variety (maximises distinct matchups in the same time), Full (every possible matchup once), and Team Battle (fixed partners all day, with automatic floater substitution for odd player counts).",
+      "✨ NEW: Rotation play & standings — step-by-step live score entry with pickleball score validation, immediate per-round doubles match logging with real team names and Undo support, plus a ranked summary table (Win % → Avg +/- with shared ties) and shareable recap.",
+      "✨ IMPROVED: Rotation mode now balances matchups using Doubles ratings by default (variety first, balance second) without sacrificing partner variety or fair sit-outs, and shows each round's rating gap plus the plan's average gap in the Plan view.",
+      "🐛 FIX: Navigating away from an unfinished Rotation, Session, King of the Court, Tournament, Log Match, or Quick Log session no longer wipes your progress — Matches now remembers your last active match tab, preserves unfinished sessions in session storage, prompts with a Continue / Cancel dialog on return (dismissing leaves the session intact), and reconciles Rotation rounds against logged History so no game is ever double-logged.",
+      "✨ IMPROVED: Logging matches in Log Match, Session, and Rotation no longer runs a duplicate rating replay — all three modes now read the derived ratings and match deltas threaded down from App.",
+      "✨ IMPROVED: Player stat aggregation (computeStats) now buckets matches in a single O(players + matches) pass instead of rescanning all matches for every player.",
+      "✨ IMPROVED: The large-dataset performance warning (above 5,000 matches) now appears on Home for all players, not just admins in Settings.",
+      "✨ IMPROVED: Roster rows now display each player's compact Doubles and Singles ratings (D / S, 3 decimals), and the Rating sort option is now available in the Roster sort menu.",
+      "✨ IMPROVED: H2H Compare's Match Predictor now shows each side's rating and notes when a player has 0 matches in the selected format so the other format's rating is substituted, and H2H match history can now expand beyond 8 matches with View All Matches / Show Less.",
+      "🐛 FIX: Group Stats' Top Rated record now follows the active leaderboard format (Singles or Doubles) instead of always ranking by Doubles rating.",
+      "🐛 FIX: Trash match rows now derive their mode badge (Session, King of Court, Tournament, Rotation, or Quick Log ⚡) from saved match metadata instead of an unset mode field.",
+      "🐛 FIX: Removed the unused dead TestRunner component from Settings.",
+      "✨ IMPROVED: Raised the large-dataset warning threshold from 150 to 5,000 matches based on measured replay and stats pipeline timings.",
+    ]
+    },
     {
     version: "2.2.110",
     date: "2026-08-31",

@@ -555,6 +555,28 @@ export default function Profile({player:p,matches,players,nav,set,theme,isAdmin,
         )}
       </CollapsibleSec>
 
+      {/* ── LEGENDS & GROUP STATS — slim link rows, own profile only ── */}
+      {isOwnProfile && (
+        <>
+          <div onClick={() => nav("legends")} style={{
+            display:"flex", alignItems:"center", justifyContent:"space-between", cursor:"pointer",
+            background:theme.card, border:`1px solid ${theme.border}`, borderRadius:12*z,
+            padding:`${12*z}px ${14*z}px`, marginBottom:10*z
+          }}>
+            <span style={{fontSize:13*z, fontWeight:700, color:theme.text}}>ℹ️ {t("legends")||"Legends"}</span>
+            <span style={{color:theme.sub}}>→</span>
+          </div>
+          <div onClick={() => nav("stats")} style={{
+            display:"flex", alignItems:"center", justifyContent:"space-between", cursor:"pointer",
+            background:theme.card, border:`1px solid ${theme.border}`, borderRadius:12*z,
+            padding:`${12*z}px ${14*z}px`, marginBottom:10*z
+          }}>
+            <span style={{fontSize:13*z, fontWeight:700, color:theme.text}}>📊 {t("stats")||"Group Stats"}</span>
+            <span style={{color:theme.sub}}>→</span>
+          </div>
+        </>
+      )}
+
       {/* ── ADMIN SETTINGS — page-ending action, own profile only. Settings is
           no longer a bottom-nav tab; this is now the only way a linked Admin
           reaches Rankings Settings, Login Activity, Branding, Backup/Restore,

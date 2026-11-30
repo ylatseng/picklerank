@@ -310,6 +310,7 @@ export function MatchCard({match:m, players, theme, isAdmin, onEdit, onDelete, h
   const S = makeS(theme);
   const z = theme.zoom || 1.0;
   const [expanded, setExpanded] = useState(false);
+  const [showGameSplit, setShowGameSplit] = useState(true);
   const [showNote, setShowNote] = useState(false);
   const [noteText, setNoteText] = useState(() => m.playerNotes?.[myPlayerId] || "");
   
@@ -452,7 +453,7 @@ export function MatchCard({match:m, players, theme, isAdmin, onEdit, onDelete, h
         )}
         {/* Icons — evenly fill remaining space, centered */}
         <div style={{flex:1, display:"flex", justifyContent:"space-evenly", alignItems:"center"}}>
-          {m.ratingDeltas && (
+          {(m.ratingDeltas || (m.games && m.games.length > 0)) && (
             <button style={{...S.iconBtn, background: expanded ? theme.bg : "transparent", borderRadius: 6*z}} onClick={()=>setExpanded(!expanded)} title="ELO Stats">📊</button>
           )}
           {onEdit && <button style={S.iconBtn} onClick={()=>onEdit(m)} title="Edit">✏️</button>}
@@ -462,7 +463,70 @@ export function MatchCard({match:m, players, theme, isAdmin, onEdit, onDelete, h
           {isAdmin && onDelete && <button style={S.iconBtn} onClick={()=>onDelete(m.id)}>🗑️</button>}
         </div>
       </div>
-      {expanded && <MatchEloBreakdown match={m} players={players} theme={theme} />}
+      {expanded && (() => {
+        // Per-match points total and differential (winning team's points minus losing team's points)
+        const validGames = (m.games || []).filter(g => g && Number.isFinite(Number(g.a)) && Number.isFinite(Number(g.b)));
+        let winPts = 0, losePts = 0;
+        const gameSplits = validGames.map((g, i) => {
+          const a = Number(g.a), b = Number(g.b);
+          const w = m.winnerTeam === 1 ? b : a;
+          const l = m.winnerTeam === 1 ? a : b;
+          winPts += w;
+          losePts += l;
+          return { idx: i + 1, w, l, diff: w - l };
+        });
+        const totalDiff = winPts - losePts;
+        const avgDiff = gameSplits.length > 0 ? totalDiff / gameSplits.length : 0;
+        const fmtSignedInt = v => (v > 0 ? `+${v}` : v < 0 ? `−${Math.abs(v)}` : "+0");
+        const fmtSigned2 = v => {
+          const r = Math.round(v * 100) / 100;
+          return r > 0 ? `+${r.toFixed(2)}` : r < 0 ? `−${Math.abs(r).toFixed(2)}` : "+0.00";
+        };
+        const diffColor = totalDiff > 0 ? "#50c878" : totalDiff < 0 ? "#e05050" : theme.sub;
+        return (
+          <>
+            <MatchEloBreakdown match={m} players={players} theme={theme} />
+            {gameSplits.length > 0 && (
+              <div style={{
+                marginTop: 8*z, padding: `${8*z}px ${10*z}px`, borderRadius: 8*z,
+                background: theme.bg, border: `1px solid ${theme.border}`,
+                fontSize: 11*z, color: theme.sub, fontVariantNumeric: "tabular-nums"
+              }}>
+                <div
+                  onClick={() => setShowGameSplit(v => !v)}
+                  style={{display:"flex", justifyContent:"space-between", alignItems:"center", gap:8*z, cursor:"pointer"}}
+                >
+                  <span>
+                    Pts {winPts}–{losePts} · <strong style={{color: diffColor}}>{fmtSignedInt(totalDiff)} ({fmtSigned2(avgDiff)}/game)</strong>
+                  </span>
+                  <span style={{fontSize: 9.5*z, color: theme.sub, flexShrink: 0}}>
+                    {showGameSplit ? "▲" : "▼"}
+                  </span>
+                </div>
+                {showGameSplit && (
+                  <div style={{
+                    display: "flex", flexWrap: "wrap", gap: 6*z, marginTop: 6*z,
+                    paddingTop: 6*z, borderTop: `1px dashed ${theme.border}`
+                  }}>
+                    {gameSplits.map(gs => {
+                      const gColor = gs.diff > 0 ? "#50c878" : gs.diff < 0 ? "#e05050" : theme.sub;
+                      return (
+                        <span key={gs.idx} style={{
+                          fontSize: 10.5*z, background: theme.card, border: `1px solid ${theme.border}`,
+                          borderRadius: 5*z, padding: `${2*z}px ${6*z}px`, color: theme.text, whiteSpace: "nowrap"
+                        }}>
+                          G{gs.idx}: {gs.w}–{gs.l}{" "}
+                          <strong style={{color: gColor}}>({fmtSignedInt(gs.diff)})</strong>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        );
+      })()}
     </div>
   );
 }
@@ -707,6 +771,14 @@ export function LeaderboardRow({player:p,rank,onClick,theme,format,dimmed}) {
   const gP = format === "singles" ? p.singlesPlayed : p.doublesPlayed;
   const w = format === "singles" ? p.singlesWins : p.doublesWins;
   const l = format === "singles" ? p.singlesLosses : p.doublesLosses;
+  const ptDiff = format === "singles" ? p.ptDiffSingles : p.ptDiffDoubles;
+  const ptDiffRounded = ptDiff != null ? Math.round(ptDiff * 100) / 100 : null;
+  const ptDiffText = ptDiffRounded == null
+    ? null
+    : ptDiffRounded >= 0
+      ? `+${ptDiffRounded.toFixed(2)}`
+      : `−${Math.abs(ptDiffRounded).toFixed(2)}`;
+  const ptDiffColor = ptDiffRounded > 0 ? "#50c878" : ptDiffRounded < 0 ? "#e05050" : theme.sub;
   
   // Net rating change across this player's most recent day of play in the
   // active format — not just their last single game — so the +/- lines up
@@ -729,8 +801,18 @@ export function LeaderboardRow({player:p,rank,onClick,theme,format,dimmed}) {
         </div>
         <div style={{fontSize:10*z,color:theme.sub, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{gP||0}G · {w||0}W {l||0}L</div>
       </div>
-      <div style={{textAlign:"right", opacity: (gP||0) === 0 ? 0.4 : 1}}>
-        <div style={{...S.badge,background:ratingColor(activeRating)}}>{activeRating.toFixed(3)}</div>
+      <div style={{textAlign:"right", opacity: (gP||0) === 0 ? 0.4 : 1, flexShrink:0}}>
+        <div style={{display:"flex", alignItems:"center", justifyContent:"flex-end", gap:6*z}}>
+          {ptDiffText && (
+            <span
+              style={{fontSize:10.5*z, fontWeight:700, color:ptDiffColor, fontVariantNumeric:"tabular-nums", whiteSpace:"nowrap"}}
+              title="Avg point differential per game"
+            >
+              {ptDiffText}
+            </span>
+          )}
+          <div style={{...S.badge,background:ratingColor(activeRating)}}>{activeRating.toFixed(3)}</div>
+        </div>
         {delta!==0&&<div style={{fontSize:10*z,color:d.color,marginTop:2}}>{d.text}</div>}
       </div>
     </div>
@@ -1271,6 +1353,92 @@ export function PinManager({ player, hasPIN, theme, onSave }) {
     </div>
   );
 }
+
+// ─── Resume Unfinished Session Dialog ─────────────────────────────────────────
+// Bottom-sheet prompt shown when re-entering a match mode (or reopening Quick
+// Log) that has resumable unfinished progress in sessionStorage.
+// - Continue: keep restored state and dismiss dialog
+// - Cancel:   discard persisted session keys, reset mode to fresh state, dismiss
+// - ✕ / backdrop: dismiss dialog WITHOUT clearing persisted state (re-prompts next visit)
+export function ResumeSessionDialog({ summary, onContinue, onCancel, onDismiss, theme, zIndex = 500 }) {
+  const S = makeS(theme);
+  const z = theme.zoom || 1.0;
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(0,0,0,0.75)",
+        zIndex,
+        display: "flex",
+        alignItems: "flex-end",
+        justifyContent: "center",
+      }}
+      onClick={e => { if (e.target === e.currentTarget) onDismiss?.(); }}
+    >
+      <div
+        style={{
+          background: theme.card,
+          border: `1px solid ${theme.border}`,
+          borderRadius: `${20 * z}px ${20 * z}px 0 0`,
+          padding: `20px 16px calc(28px + env(safe-area-inset-bottom, 0px))`,
+          width: "100%",
+          maxWidth: 480,
+          boxSizing: "border-box",
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 * z, marginBottom: 12 * z }}>
+          <div style={{ fontWeight: 800, fontSize: 16 * z, color: theme.text }}>
+            {t("resume_session_title") || "Resume unfinished session?"}
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            style={{ ...S.iconBtn, fontSize: 20 * z, flexShrink: 0 }}
+            onClick={onDismiss}
+          >
+            ✕
+          </button>
+        </div>
+
+        <div
+          style={{
+            fontSize: 13 * z,
+            fontWeight: 600,
+            color: theme.text,
+            padding: `${10 * z}px ${12 * z}px`,
+            background: theme.bg,
+            border: `1px solid ${theme.border}`,
+            borderRadius: 10 * z,
+            lineHeight: 1.4,
+            wordBreak: "break-word",
+          }}
+        >
+          {summary}
+        </div>
+
+        <div style={{ display: "flex", gap: 10 * z, marginTop: 16 * z }}>
+          <button
+            type="button"
+            style={{ ...S.btnPrimary, flex: 1, marginTop: 0 }}
+            onClick={onContinue}
+          >
+            {t("continue_btn") || "Continue"}
+          </button>
+          <button
+            type="button"
+            style={{ ...S.btnSecondary, flex: 1, marginTop: 0 }}
+            onClick={onCancel}
+          >
+            {t("cancel") || "Cancel"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── usePersistentFormState ────────────────────────────────────────────────────
 // React hook that mirrors useState() but persists the value to sessionStorage
 // under the given key. Survives accidental tab-aways and component unmounts

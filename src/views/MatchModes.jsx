@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { t, genId, validatePickleballScore, isoToDatetimeLocal, sortOptionsAlpha, replayAllMatches, WIN_TO_OPTIONS, suggestBalancedTeams, computeSessionSummary, getRecentForm, shortName, isLargeZoom, getSessionNum, calcExpected, DEFAULT_RATING } from '../engine.js';
+import { t, genId, validatePickleballScore, isoToDatetimeLocal, sortOptionsAlpha, WIN_TO_OPTIONS, suggestBalancedTeams, computeSessionSummary, getRecentForm, shortName, isLargeZoom, getSessionNum, calcExpected, DEFAULT_RATING } from '../engine.js';
 import { makeS } from '../styles.js';
-import { Sec, CollapsibleSec, Empty, Err, Sel, PlayerPicker, MatchEloBreakdown, ConfirmInline, MatchEditModal, MatchCard } from '../components/Shared.jsx';
+import { Sec, CollapsibleSec, Empty, Err, Sel, PlayerPicker, MatchEloBreakdown, ConfirmInline, MatchEditModal, MatchCard, ResumeSessionDialog } from '../components/Shared.jsx';
 import { usePersistentFormState } from '../hooks.js';
 import { MatchesSubNav } from '../components/Navigation.jsx';
+import { generateRotation, deriveRoundRobinStandings, formatAvgDiff } from '../rotation.js';
 
 // Tiny inline form indicator: shows last 3 results as W/L badges
 function FormDots({ pid, matches, z = 1 }) {
@@ -23,38 +24,76 @@ function FormDots({ pid, matches, z = 1 }) {
   );
 }
 
-export function LogMatch({state,players,set,nav,theme,user,showUndo}) {
+export function LogMatch({state,players,derivedPlayers,derivedMatches,set,nav,theme,user,showUndo}) {
   const S=makeS(theme);
   const z = theme.zoom || 1.0;
-  const [type,setType]=useState(() => {
+  // Persisted in-progress form state — survives tab navigation, cleared after Log / Reset / Cancel.
+  const [type,setType,clearType]=usePersistentFormState("logMatch:type", () => {
     try { return localStorage.getItem("pr_lastMatchType") || "doubles"; } catch { return "doubles"; }
-  }), [winTo,setWinTo]=useState(11), [winBy,setWinBy]=useState(2);
+  });
+  const [winTo,setWinTo,clearWinTo]=usePersistentFormState("logMatch:winTo", 11);
+  const [winBy,setWinBy,clearWinBy]=usePersistentFormState("logMatch:winBy", 2);
 
   // Persist match type preference whenever it changes
   useEffect(() => {
     try { localStorage.setItem("pr_lastMatchType", type); } catch {}
   }, [type]);
-  // Persisted in-progress form state — survives tab navigation, cleared after successful Log.
   const [sp,setSp,clearSp]=usePersistentFormState("logMatch:sp", {s1:"",s2:"",d1a:"",d1b:"",d2a:"",d2b:""});
   const [games,setGames,clearGames]=usePersistentFormState("logMatch:games", [{a:"",b:""}]);
   const [tnames,setTnames,clearTnames]=usePersistentFormState("logMatch:tnames", {t1:"",t2:""});
   const [venue,setVenue,clearVenue]=usePersistentFormState("logMatch:venue", "");
   const [notes,setNotes,clearNotes]=usePersistentFormState("logMatch:notes", "");
-  const [bestOf,setBestOf]=useState(1); // 1=no series, 3=best-of-3, 5=best-of-5
-  const [err,setErr]=useState(""), [result,setResult]=useState(null);
-  const [matchDate,setMatchDate]=useState(()=>isoToDatetimeLocal(new Date().toISOString()));
+  const [bestOf,setBestOf,clearBestOf]=usePersistentFormState("logMatch:bestOf", 1); // 1=no series, 3=best-of-3, 5=best-of-5
+  const [err,setErr]=useState(""), [loggedMatchId,setLoggedMatchId]=useState(null);
+  const result = useMemo(() => {
+    if (!loggedMatchId) return null;
+    const found = (derivedMatches || []).find(m => m.id === loggedMatchId);
+    if (!found) return null;
+    return { match: found, players: derivedPlayers || players };
+  }, [loggedMatchId, derivedMatches, derivedPlayers, players]);
+  const [matchDate,setMatchDate,clearMatchDate]=usePersistentFormState("logMatch:date", ()=>isoToDatetimeLocal(new Date().toISOString()));
 
-  // Refresh the date to "now" whenever this component mounts so the form
-  // never shows a stale datetime from a previous session. Player picks and
-  // scores persist across navigation (desirable), but date should always
-  // default to the current moment when they open a new match.
-  useEffect(() => {
-    setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
-  }, []);
+  // Show resume prompt on mount only if meaningful draft progress exists
+  // (ignoring auto-filled user.myPlayerId in slot 0).
+  const [showResume, setShowResume] = useState(() => {
+    const autoId = user?.myPlayerId || "";
+    const hasNonDefaultPlayers = Boolean(
+      sp.s2 || sp.d1b || sp.d2a || sp.d2b ||
+      (sp.s1 && sp.s1 !== autoId) ||
+      (sp.d1a && sp.d1a !== autoId)
+    );
+    const hasAnyScore = Array.isArray(games) && games.some(g => g.a !== "" || g.b !== "");
+    return hasNonDefaultPlayers || hasAnyScore;
+  });
+
+  function clearLogMatchDraft() {
+    clearSp(); clearGames(); clearTnames(); clearVenue(); clearNotes();
+    clearType(); clearWinTo(); clearWinBy(); clearBestOf(); clearMatchDate();
+  }
+
+  const logResumeSummary = useMemo(() => {
+    const firstName = id => (players.find(p => p.id === id)?.name || "").split(" ")[0] || "?";
+    const parts = [t("log_match") || "Log Match"];
+    if (type === "singles") {
+      if (sp.s1 || sp.s2) parts.push(`${sp.s1 ? firstName(sp.s1) : "?"} vs ${sp.s2 ? firstName(sp.s2) : "?"}`);
+    } else {
+      const t1 = [sp.d1a, sp.d1b].filter(Boolean).map(firstName).join(" & ");
+      const t2 = [sp.d2a, sp.d2b].filter(Boolean).map(firstName).join(" & ");
+      if (t1 || t2) parts.push(`${t1 || "?"} vs ${t2 || "?"}`);
+    }
+    const filledScores = (games || []).filter(g => g.a !== "" || g.b !== "").map(g => `${g.a || "–"}–${g.b || "–"}`);
+    if (filledScores.length) parts.push(`${filledScores.join(", ")} entered`);
+    return parts.join(" · ");
+  }, [type, sp, games, players]);
 
   useEffect(() => {
     if (user?.myPlayerId) {
-       setSp(prev => ({...prev, s1: prev.s1 || user.myPlayerId, d1a: prev.d1a || user.myPlayerId}));
+      setSp(prev => {
+        const nextS1 = prev.s1 || user.myPlayerId;
+        const nextD1a = prev.d1a || user.myPlayerId;
+        if (nextS1 === prev.s1 && nextD1a === prev.d1a) return prev;
+        return { ...prev, s1: nextS1, d1a: nextD1a };
+      });
     }
   }, [user?.myPlayerId]);
   
@@ -75,7 +114,7 @@ export function LogMatch({state,players,set,nav,theme,user,showUndo}) {
   function getTeams(){return type==="singles"?[[sp.s1],[sp.s2]]:[[sp.d1a,sp.d1b],[sp.d2a,sp.d2b]];}
   
   function submit(){
-    setErr(""); setResult(null);
+    setErr(""); setLoggedMatchId(null);
     if(hasDupes) return setErr(t("err_duplicate"));
     const teams=getTeams(), allIds=teams.flat().filter(Boolean);
     if(type==="singles"&&(!sp.s1||!sp.s2)) return setErr(t("err_select_players"));
@@ -113,19 +152,13 @@ export function LogMatch({state,players,set,nav,theme,user,showUndo}) {
       games:parsedGames,teamNames:savedTeamNames,winTo,winBy,
       team1Wins:t1w,team2Wins:t2w,venue:venue.trim()||null, notes:notes.trim()||null, loggedBy: user?.myPlayerId || "guest"};
 
-    const newMatchArray = [...(state.matches||[]), match];
-    const { derivedPlayers, derivedMatches } = replayAllMatches(state.players, newMatchArray);
-    setResult({ match: derivedMatches.find(m => m.id === match.id), players: derivedPlayers });
+    setLoggedMatchId(match.id);
     // Scroll to top so user sees ELO breakdown and success card
     setTimeout(() => { const mains = document.querySelectorAll("main"); const m = mains[mains.length-1]; if(m) m.scrollTop=0; window.scrollTo({top:0,behavior:"instant"}); }, 50);
-    set(s => ({...s, matches: newMatchArray}));
+    set(s => ({...s, matches: [...(s.matches||[]), match]}));
     showUndo?.([match.id], t("undo_match")||"Match logged");
-    // Clear all persisted form state — fresh start for next log
-    clearSp(); clearGames(); clearTnames(); clearVenue(); clearNotes(); setBestOf(1);
-    // Reset date to NOW so the next match logged always gets a fresh timestamp.
-    // Without this, consecutive matches on the same session get the same stale
-    // datetime from when the form was first opened — causing wrong History order.
-    setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
+    // Clear all persisted form state — fresh start for next log (date lazy-resets to NOW)
+    clearLogMatchDraft();
   }
   
   const rawOpts=players.map(p=>({value:p.id,label:shortName(p.name, isLargeZoom(z) ? "always" : "auto")}));
@@ -433,10 +466,8 @@ export function LogMatch({state,players,set,nav,theme,user,showUndo}) {
           style={{...S.btnSecondary, marginTop:0, flexShrink:0, paddingLeft:16*z, paddingRight:16*z}}
           onClick={() => {
             // Clear all draft fields — fresh form. Doesn't touch saved matches.
-            clearSp(); clearGames(); clearTnames(); clearVenue(); clearNotes(); setBestOf(1);
-            setType("singles"); setWinTo(11); setWinBy(2);
-            setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
-            setErr(""); setResult(null);
+            clearLogMatchDraft();
+            setErr(""); setLoggedMatchId(null);
           }}>
           {t("reset_btn") || "🔄 Reset"}
         </button>
@@ -444,6 +475,15 @@ export function LogMatch({state,players,set,nav,theme,user,showUndo}) {
           {t("log_match_btn")}
         </button>
       </div>
+      {showResume && (
+        <ResumeSessionDialog
+          summary={logResumeSummary}
+          onContinue={() => setShowResume(false)}
+          onCancel={() => { clearLogMatchDraft(); setErr(""); setLoggedMatchId(null); setShowResume(false); }}
+          onDismiss={() => setShowResume(false)}
+          theme={theme}
+        />
+      )}
     </div>
   );
 }
@@ -455,6 +495,7 @@ export function LogMatch({state,players,set,nav,theme,user,showUndo}) {
 //   Player 1 / Player 2      [11]
 //   Player 3 / Player 4      [ 2]
 function RoundCard({ round, t1Name, t2Name, t1Score, t2Score, onT1Change, onT2Change,
+                     t1TeamName = "", t2TeamName = "", onT1NameChange, onT2NameChange,
                      winTo, winBy, highlighted, highlightLabel, theme, z, S, t }) {
   const s1 = parseInt(t1Score), s2 = parseInt(t2Score);
   const bothFilled = t1Score !== "" && t2Score !== "" && !isNaN(s1) && !isNaN(s2);
@@ -470,6 +511,12 @@ function RoundCard({ round, t1Name, t2Name, t1Score, t2Score, onT1Change, onT2Ch
     fontWeight: isWinner ? 800 : 400,
   });
 
+  const nameInputStyle = {
+    ...S.input,
+    padding: `${5*z}px ${8*z}px`,
+    marginBottom: 6*z,
+  };
+
   return (
     <div style={{
       background: highlighted ? theme.accent + "10" : theme.bg,
@@ -483,6 +530,24 @@ function RoundCard({ round, t1Name, t2Name, t1Score, t2Score, onT1Change, onT2Ch
         <span>{t("round_lbl")||"R"}{round}{highlighted && ` · ✅ ${highlightLabel}`}</span>
         {isIllegal && <span style={{color:"#e05050"}}>⚠ {t("err_valid_scores")||"invalid"}</span>}
       </div>
+
+      {/* Optional team names for T1 and T2 */}
+      {(onT1NameChange || onT2NameChange) && (
+        <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:6*z}}>
+          <input
+            style={nameInputStyle}
+            value={t1TeamName}
+            onChange={e => onT1NameChange?.(e.target.value)}
+            placeholder={`${t("team_abbr_1")||"T1"}: ${t("team_name_opt")||"Team Name (optional)"}`}
+          />
+          <input
+            style={nameInputStyle}
+            value={t2TeamName}
+            onChange={e => onT2NameChange?.(e.target.value)}
+            placeholder={`${t("team_abbr_2")||"T2"}: ${t("team_name_opt")||"Team Name (optional)"}`}
+          />
+        </div>
+      )}
 
       {/* T1 row: name left, score right */}
       <div style={{display:"flex", alignItems:"center", gap:8*z, marginBottom:4*z}}>
@@ -521,22 +586,57 @@ function RoundCard({ round, t1Name, t2Name, t1Score, t2Score, onT1Change, onT2Ch
   );
 }
 
-export function SessionMode({ players, state, set, nav, theme, isAdmin, user, showUndo }) {
+export function SessionMode({ players, derivedPlayers, derivedMatches, state, set, nav, theme, isAdmin, user, showUndo }) {
   const S = makeS(theme);
   const z = theme.zoom || 1.0;
-  // Persisted draft for Session — survives accidental tab-away. Cleared after Log.
+  // Persisted draft for Session — survives accidental tab-away. Cleared after Log / Reset / Cancel.
   const [sessionIds, setSessionIds, clearSessionIds] = usePersistentFormState("session:ids", ["","","",""]);
-  const [winTo,setWinTo]=useState(11);
-  const [winBy,setWinBy]=useState(2);
+  const [winTo,setWinTo,clearWinTo]=usePersistentFormState("session:winTo", 11);
+  const [winBy,setWinBy,clearWinBy]=usePersistentFormState("session:winBy", 2);
   const [roundScores, setRoundScores, clearRoundScores] = usePersistentFormState("session:scores", [{t1:"",t2:""},{t1:"",t2:""},{t1:"",t2:""}]);
+  const [roundTeamNames, setRoundTeamNames, clearRoundTeamNames] = usePersistentFormState("session:tnames", [{t1:"",t2:""},{t1:"",t2:""},{t1:"",t2:""}]);
   const [notes, setNotes, clearSessionNotes] = usePersistentFormState("session:notes", "");
   const [venue, setVenue, clearVenue] = usePersistentFormState("session:venue", "");
-  const [matchDate, setMatchDate] = useState(() => isoToDatetimeLocal(new Date().toISOString()));
+  const [matchDate, setMatchDate, clearMatchDate] = usePersistentFormState("session:date", () => isoToDatetimeLocal(new Date().toISOString()));
   const [err, setErr] = useState(""), [success, setSuccess] = useState("");
   const [groupName, setGroupName] = useState("");
-  const [sessionSummary, setSessionSummary] = useState(null);
-  const [chosenSplit, setChosenSplit] = useState(null); // team suggester selection
+  const [pendingSummary, setPendingSummary] = useState(null);
+  const sessionSummary = useMemo(() => {
+    if (!pendingSummary) return null;
+    const { matchesToLog, prePlayers } = pendingSummary;
+    const dMatches = derivedMatches || [];
+    if (!matchesToLog.every(m => dMatches.some(dm => dm.id === m.id))) return null;
+    return computeSessionSummary(matchesToLog, prePlayers, derivedPlayers || players);
+  }, [pendingSummary, derivedMatches, derivedPlayers, players]);
+  const [chosenSplit, setChosenSplit, clearChosenSplit] = usePersistentFormState("session:chosenSplit", null); // team suggester selection
+  const [currentRound, setCurrentRound, clearCurrentRound] = usePersistentFormState("session:currentRound", 0);
+  const [sessionStarted, setSessionStarted, clearSessionStarted] = usePersistentFormState("session:started", false);
   const savedGroups = state.savedGroups || [];
+
+  // Show resume dialog only if a score was entered or session started — never from auto-filled myPlayerId alone.
+  const [showResume, setShowResume] = useState(() =>
+    (Array.isArray(roundScores) && roundScores.some(r => r.t1 !== "" || r.t2 !== "")) || Boolean(sessionStarted)
+  );
+
+  function clearAllSession() {
+    clearSessionIds(); clearWinTo(); clearWinBy();
+    clearRoundScores(); clearRoundTeamNames();
+    clearSessionNotes(); clearVenue(); clearMatchDate();
+    clearChosenSplit(); clearCurrentRound(); clearSessionStarted();
+  }
+
+  const sessionResumeSummary = useMemo(() => {
+    const count = (sessionIds || []).filter(Boolean).length;
+    const firstInc = (roundScores || []).findIndex(r => {
+      const s1 = parseInt(r.t1), s2 = parseInt(r.t2);
+      return isNaN(s1) || isNaN(s2) || !validatePickleballScore(s1, s2, winTo, winBy);
+    });
+    const activeRound = firstInc === -1 ? 3 : Math.max(firstInc, currentRound || 0) + 1;
+    const parts = [t("session") || "Session"];
+    if (count > 0) parts.push(`${count} players`);
+    parts.push(`Round ${Math.min(3, activeRound)} of 3`);
+    return parts.join(" · ");
+  }, [sessionIds, roundScores, winTo, winBy, currentRound]);
 
   // Auto-clear session validation error when scores become valid
   const MATCHUPS_STATIC = [{ t1:[0,1], t2:[2,3] }, { t1:[0,2], t2:[1,3] }, { t1:[0,3], t2:[1,2] }];
@@ -571,8 +671,18 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
   function upP(idx,val){const n=[...sessionIds];n[idx]=val;setSessionIds(n);}
   function updScore(rIdx, team, val){
      const cleanVal = val.replace(/-/g, '');
-     setRoundScores(rs => rs.map((r, i) => i === rIdx ? {...r, [team]: cleanVal} : r));
+     const nextScores = roundScores.map((r, i) => i === rIdx ? {...r, [team]: cleanVal} : r);
+     setRoundScores(nextScores);
+     if (nextScores.some(r => r.t1 !== "" || r.t2 !== "") && !sessionStarted) setSessionStarted(true);
+     const firstIncomplete = nextScores.findIndex(r => {
+       const s1 = parseInt(r.t1), s2 = parseInt(r.t2);
+       return isNaN(s1) || isNaN(s2) || !validatePickleballScore(s1, s2, winTo, winBy);
+     });
+     setCurrentRound(firstIncomplete === -1 ? 2 : firstIncomplete);
      setErr("");
+  }
+  function updTeamName(rIdx, team, val){
+     setRoundTeamNames(tn => tn.map((r, i) => i === rIdx ? {...r, [team]: val} : r));
   }
   
   function saveCurrentGroup() {
@@ -606,19 +716,18 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
         // Stagger timestamps so Round 3 appears on top in reverse-chrono History
         const matchDate = new Date(baseTime + i * 1000).toISOString();
         const roundNote = `${(t("session_round_note")||"Session #{num} Round {round} of 3").replace("{num}", sessionNum).replace("{round}", i+1)}${notes.trim() ? " — " + notes.trim() : ""}`;
-        matchesToLog.push({id:genId(),type:"doubles",date:matchDate,teams:[t1Ids, t2Ids],winnerTeam,games:[{a:s1, b:s2, winner: winnerTeam}],teamNames:{t1:null,t2:null},winTo,winBy,team1Wins:t1w,team2Wins:t2w,venue:venue.trim()||null, notes:roundNote, sysNoteKey:"session_round_note", sysNoteVars:{num:sessionNum, round:i+1}, userNote:notes.trim()||null, loggedBy: user?.myPlayerId || "guest"});
+        const tn = roundTeamNames[i] || {};
+        const savedTeamNames = { t1: (tn.t1 || "").trim() || null, t2: (tn.t2 || "").trim() || null };
+        matchesToLog.push({id:genId(),type:"doubles",date:matchDate,teams:[t1Ids, t2Ids],winnerTeam,games:[{a:s1, b:s2, winner: winnerTeam}],teamNames:savedTeamNames,winTo,winBy,team1Wins:t1w,team2Wins:t2w,venue:venue.trim()||null, notes:roundNote, sysNoteKey:"session_round_note", sysNoteVars:{num:sessionNum, round:i+1}, userNote:notes.trim()||null, loggedBy: user?.myPlayerId || "guest"});
     }
 
-    // Compute rich summary (inline card, not a modal)
-    const allMatchesAfter = [...(state.matches||[]), ...matchesToLog];
-    const { derivedPlayers: postPlayers } = replayAllMatches(state.players, allMatchesAfter);
-    const summary = computeSessionSummary(matchesToLog, players, postPlayers);
-    setSessionSummary(summary);
+    // Capture pre-save ratings; summary derives from App's threaded derivedPlayers once the save lands
+    const prePlayers = (players || []).map(p => ({ id: p.id, ratingDoubles: p.ratingDoubles }));
+    setPendingSummary({ matchesToLog, prePlayers });
 
-    set(s => ({...s, matches: allMatchesAfter}));
+    set(s => ({...s, matches: [...(s.matches||[]), ...matchesToLog]}));
     showUndo?.(matchesToLog.map(m => m.id), t("undo_session")||"Session logged");
-    clearRoundScores(); clearSessionIds(); setChosenSplit(null); clearSessionNotes(); clearVenue();
-    setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
+    clearAllSession();
   }
 
   // Team Suggester: compute balanced pairings when 4 players are selected
@@ -758,7 +867,7 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
           })()}
           <div style={{display:"flex",gap:8*z,marginTop:16*z}}>
             <button style={{...S.btnSecondary,flex:1,marginTop:0}} onClick={() => shareRecap(sessionSummary)}>{t("session_summary_share")}</button>
-            <button style={{...S.btnPrimary,flex:1,marginTop:0}} onClick={() => setSessionSummary(null)}>{t("session_summary_close")}</button>
+            <button style={{...S.btnPrimary,flex:1,marginTop:0}} onClick={() => setPendingSummary(null)}>{t("session_summary_close")}</button>
           </div>
         </CollapsibleSec>
       )}
@@ -902,6 +1011,10 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
                   t2Score={roundScores[i].t2}
                   onT1Change={v => updScore(i, "t1", v)}
                   onT2Change={v => updScore(i, "t2", v)}
+                  t1TeamName={roundTeamNames[i]?.t1 || ""}
+                  t2TeamName={roundTeamNames[i]?.t2 || ""}
+                  onT1NameChange={v => updTeamName(i, "t1", v)}
+                  onT2NameChange={v => updTeamName(i, "t2", v)}
                   winTo={winTo} winBy={winBy}
                   highlighted={isChosenMatchup}
                   highlightLabel={t("team_fairest")}
@@ -971,9 +1084,8 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
           <button
             style={{...S.btnSecondary, marginTop:0, flexShrink:0, paddingLeft:16*z, paddingRight:16*z}}
             onClick={() => {
-              clearSessionIds(); clearRoundScores(); clearSessionNotes(); clearVenue();
-              setChosenSplit(null); setErr(""); setSuccess("");
-              setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
+              clearAllSession();
+              setErr(""); setSuccess("");
             }}>
             {t("reset_btn") || "🔄 Reset"}
           </button>
@@ -981,6 +1093,15 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
         </div>
       </>)}
       </>)} {/* end !sessionSummary */}
+      {showResume && !sessionSummary && (
+        <ResumeSessionDialog
+          summary={sessionResumeSummary}
+          onContinue={() => setShowResume(false)}
+          onCancel={() => { clearAllSession(); setErr(""); setSuccess(""); setShowResume(false); }}
+          onDismiss={() => setShowResume(false)}
+          theme={theme}
+        />
+      )}
     </div>
   );
 }
@@ -988,18 +1109,45 @@ export function SessionMode({ players, state, set, nav, theme, isAdmin, user, sh
 export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, showUndo }) {
   const S = makeS(theme);
   const z = theme.zoom || 1.0;
-  // Persisted draft for KOTC — survives accidental tab-away. Cleared after Log.
+  // Persisted draft for KOTC — survives accidental tab-away. Cleared after Log / Reset / Cancel.
   const [sessionIds, setSessionIds, clearKotcIds] = usePersistentFormState("kotc:ids", ["","","",""]);
-  const [winTo,setWinTo]=useState(11);
-  const [winBy,setWinBy]=useState(1);
+  const [winTo,setWinTo,clearKotcWinTo]=usePersistentFormState("kotc:winTo", 11);
+  const [winBy,setWinBy,clearKotcWinBy]=usePersistentFormState("kotc:winBy", 1);
   const [roundScores, setRoundScores, clearKotcScores] = usePersistentFormState("kotc:scores", [{t1:"",t2:""},{t1:"",t2:""},{t1:"",t2:""}]);
+  const [roundTeamNames, setRoundTeamNames, clearKotcTeamNames] = usePersistentFormState("kotc:tnames", [{t1:"",t2:""},{t1:"",t2:""},{t1:"",t2:""}]);
   const [notes, setNotes, clearKotcNotes] = usePersistentFormState("kotc:notes", "");
   const [venue, setVenue, clearKotcVenue] = usePersistentFormState("kotc:venue", "");
-  const [matchDate, setMatchDate] = useState(() => isoToDatetimeLocal(new Date().toISOString()));
+  const [matchDate, setMatchDate, clearKotcDate] = usePersistentFormState("kotc:date", () => isoToDatetimeLocal(new Date().toISOString()));
+  const [currentRound, setCurrentRound, clearKotcRound] = usePersistentFormState("kotc:currentRound", 0);
+  const [kotcStarted, setKotcStarted, clearKotcStarted] = usePersistentFormState("kotc:started", false);
   const [err, setErr] = useState(""), [success, setSuccess] = useState("");
   // Snapshot of leaderboard and matchups captured at submit time, so the analysis
   // panel can keep rendering after the draft state is cleared.
   const [kotcAnalysis, setKotcAnalysis] = useState(null);
+
+  const [showResume, setShowResume] = useState(() =>
+    (Array.isArray(roundScores) && roundScores.some(r => r.t1 !== "" || r.t2 !== "")) || Boolean(kotcStarted)
+  );
+
+  function clearAllKotc() {
+    clearKotcIds(); clearKotcWinTo(); clearKotcWinBy();
+    clearKotcScores(); clearKotcTeamNames();
+    clearKotcNotes(); clearKotcVenue(); clearKotcDate();
+    clearKotcRound(); clearKotcStarted();
+  }
+
+  const kotcResumeSummary = useMemo(() => {
+    const count = (sessionIds || []).filter(Boolean).length;
+    const firstInc = (roundScores || []).findIndex(r => {
+      const s1 = parseInt(r.t1), s2 = parseInt(r.t2);
+      return isNaN(s1) || isNaN(s2) || !validatePickleballScore(s1, s2, winTo, winBy);
+    });
+    const activeRound = firstInc === -1 ? 3 : Math.max(firstInc, currentRound || 0) + 1;
+    const parts = [t("kotc") || "King of Court"];
+    if (count > 0) parts.push(`${count} players`);
+    parts.push(`Round ${Math.min(3, activeRound)} of 3`);
+    return parts.join(" · ");
+  }, [sessionIds, roundScores, winTo, winBy, currentRound]);
   
   useEffect(() => {
     if (user?.myPlayerId && !sessionIds[0]) {
@@ -1021,8 +1169,18 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
   function upP(idx,val){const n=[...sessionIds];n[idx]=val;setSessionIds(n);}
   function updScore(rIdx, team, val){
      const cleanVal = val.replace(/-/g, '');
-     setRoundScores(rs => rs.map((r, i) => i === rIdx ? {...r, [team]: cleanVal} : r));
+     const nextScores = roundScores.map((r, i) => i === rIdx ? {...r, [team]: cleanVal} : r);
+     setRoundScores(nextScores);
+     if (nextScores.some(r => r.t1 !== "" || r.t2 !== "") && !kotcStarted) setKotcStarted(true);
+     const firstIncomplete = nextScores.findIndex(r => {
+       const s1 = parseInt(r.t1), s2 = parseInt(r.t2);
+       return isNaN(s1) || isNaN(s2) || !validatePickleballScore(s1, s2, winTo, winBy);
+     });
+     setCurrentRound(firstIncomplete === -1 ? 2 : firstIncomplete);
      setErr("");
+  }
+  function updTeamName(rIdx, team, val){
+     setRoundTeamNames(tn => tn.map((r, i) => i === rIdx ? {...r, [team]: val} : r));
   }
   
   const kotcLeaderboard = sessionIds.map((id, pIdx) => {
@@ -1064,11 +1222,13 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
         const t2Ids = [sessionIds[matchups[i].t2[0]], sessionIds[matchups[i].t2[1]]];
         // Stagger timestamps by 1 sec each so reverse-chrono History shows last round on top
         const matchDate = new Date(baseTime + (i * 1000)).toISOString();
+        const tn = roundTeamNames[i] || {};
+        const savedTeamNames = { t1: (tn.t1 || "").trim() || null, t2: (tn.t2 || "").trim() || null };
         matchesToLog.push({
           id: genId(), type: "doubles", date: matchDate,
           teams: [t1Ids, t2Ids], winnerTeam,
           games: [{a:s1, b:s2, winner: winnerTeam}],
-          teamNames: {t1:null, t2:null}, winTo, winBy,
+          teamNames: savedTeamNames, winTo, winBy,
           team1Wins: t1w, team2Wins: t2w, venue: venue.trim()||null,
           notes: `${(t("kotc_match_note")||"King of the Court #{num}: Match {round} of 3").replace("{num}", kotcNum).replace("{round}", i+1)}${notes.trim() ? " — " + notes.trim() : ""}`, sysNoteKey: "kotc_match_note", sysNoteVars: { num: kotcNum, round: i+1 }, userNote: notes.trim()||null,
           loggedBy: user?.myPlayerId || "guest"
@@ -1090,11 +1250,7 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
     // Scroll to top so user sees results
     setTimeout(() => { const mains = document.querySelectorAll("main"); const m = mains[mains.length-1]; if(m) m.scrollTop=0; window.scrollTo({top:0,behavior:"instant"}); }, 80);
     // Clear persisted draft
-    clearKotcScores();
-    clearKotcIds();
-    clearKotcNotes();
-    clearKotcVenue();
-    setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
+    clearAllKotc();
   }
 
   return (
@@ -1220,6 +1376,10 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
                 t2Score={roundScores[i].t2}
                 onT1Change={v => updScore(i, "t1", v)}
                 onT2Change={v => updScore(i, "t2", v)}
+                t1TeamName={roundTeamNames[i]?.t1 || ""}
+                t2TeamName={roundTeamNames[i]?.t2 || ""}
+                onT1NameChange={v => updTeamName(i, "t1", v)}
+                onT2NameChange={v => updTeamName(i, "t2", v)}
                 winTo={winTo} winBy={winBy}
                 highlighted={false}
                 theme={theme} z={z} S={S} t={t}
@@ -1245,9 +1405,8 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
           <button
             style={{...S.btnSecondary, marginTop:0, flexShrink:0, paddingLeft:16*z, paddingRight:16*z}}
             onClick={() => {
-              clearKotcIds(); clearKotcScores(); clearKotcNotes(); clearKotcVenue();
+              clearAllKotc();
               setErr(""); setSuccess("");
-              setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
             }}>
             {t("reset_btn") || "🔄 Reset"}
           </button>
@@ -1255,6 +1414,15 @@ export function KingOfCourt({ players, state, set, nav, theme, isAdmin, user, sh
         </div>
       </>)}
       </>)} {/* end !kotcAnalysis */}
+      {showResume && !kotcAnalysis && (
+        <ResumeSessionDialog
+          summary={kotcResumeSummary}
+          onContinue={() => setShowResume(false)}
+          onCancel={() => { clearAllKotc(); setErr(""); setSuccess(""); setShowResume(false); }}
+          onDismiss={() => setShowResume(false)}
+          theme={theme}
+        />
+      )}
     </div>
   );
 }
@@ -1281,17 +1449,19 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
   const [format, setFormat, clearFormat] = usePersistentFormState("tourney:format", "se");
   const [playerCount, setPlayerCount, clearPlayerCount] = usePersistentFormState("tourney:playerCount", 4);
   const [tIds, setTIds, clearTIds] = usePersistentFormState("tourney:ids", []);
+  const [teamNames, setTeamNames, clearTeamNames] = usePersistentFormState("tourney:tnames", []);
   const [bracket, setBracket, clearBracket] = usePersistentFormState("tourney:bracket", null);
-  const [winTo, setWinTo] = useState(11);
-  const [winBy, setWinBy] = useState(2);
+  const [winTo, setWinTo, clearWinTo] = usePersistentFormState("tourney:winTo", 11);
+  const [winBy, setWinBy, clearWinBy] = usePersistentFormState("tourney:winBy", 2);
   const [notes, setNotes, clearTNotes] = usePersistentFormState("tourney:notes", "");
   const [venue, setVenue, clearTVenue] = usePersistentFormState("tourney:venue", "");
-  const [matchDate, setMatchDate] = useState(() => isoToDatetimeLocal(new Date().toISOString()));
+  const [matchDate, setMatchDate, clearMatchDate] = usePersistentFormState("tourney:date", () => isoToDatetimeLocal(new Date().toISOString()));
   const [err, setErr] = useState("");
   const [success, setSuccess] = useState("");
   const [step, setStep] = useState(bracket ? 1 : 0);   // 0 = setup, 1 = play
   // Per-round collapse state — track which rounds are expanded vs collapsed
   const [collapsed, setCollapsed] = useState({});
+  const [showResume, setShowResume] = useState(() => Boolean(bracket));
 
   // ── Helpers ───────────────────────────────────────────────────────────────
   const rawOpts = roster.map(p => ({ value: p.id, label: shortName(p.name, isLargeZoom(z) ? "always" : "auto") }));
@@ -1309,18 +1479,44 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
   const teamCount = format === "rr" ? playerCount : 4;
   const slotCount = teamCount * 2;
 
-  // Ensure tIds array length matches slotCount when format/playerCount changes
+  // Ensure tIds and teamNames array lengths match slotCount/teamCount when format/playerCount changes
   useEffect(() => {
     if (tIds.length !== slotCount) {
       setTIds(Array(slotCount).fill(""));
     }
   }, [slotCount]);
+  useEffect(() => {
+    if (teamNames.length !== teamCount) {
+      setTeamNames(prev => Array.from({ length: teamCount }, (_, i) => prev[i] || ""));
+    }
+  }, [teamCount]);
 
   // Helpers to read teams from tIds (pairs of consecutive ids)
   const teamsFromIds = () => {
     const result = [];
     for (let i = 0; i < slotCount; i += 2) result.push([tIds[i] || "", tIds[i+1] || ""]);
     return result;
+  };
+  const teamKeyOf = (team) => Array.isArray(team) ? team.join("|") : "";
+  const buildTeamNamesMap = () => {
+    const teams = teamsFromIds();
+    const map = {};
+    teams.forEach((tm, idx) => {
+      const cleaned = (teamNames[idx] || "").trim() || null;
+      map[teamKeyOf(tm)] = cleaned;
+    });
+    return map;
+  };
+  const getTeamCustomName = (team) => {
+    const key = teamKeyOf(team);
+    if (!key) return null;
+    if (bracket?.teamNamesMap && Object.prototype.hasOwnProperty.call(bracket.teamNamesMap, key)) {
+      return bracket.teamNamesMap[key];
+    }
+    const teams = teamsFromIds();
+    const idx = teams.findIndex(tm => teamKeyOf(tm) === key);
+    if (idx >= 0) return (teamNames[idx] || "").trim() || null;
+    return null;
   };
 
   const filled = tIds.filter(Boolean);
@@ -1333,6 +1529,11 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
     next[idx] = val;
     setTIds(next);
     setErr("");
+  };
+  const updateTeamName = (tIdx, val) => {
+    const next = Array.from({ length: teamCount }, (_, i) => teamNames[i] || "");
+    next[tIdx] = val;
+    setTeamNames(next);
   };
 
   // ── Bracket builders ──────────────────────────────────────────────────────
@@ -1405,6 +1606,7 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
     if (format === "se") b = buildSEBracket();
     else if (format === "de") b = buildDEBracket();
     else b = buildRRBracket();
+    b.teamNamesMap = buildTeamNamesMap();
     setBracket(b);
     setCollapsed({});
     setSuccess(""); // clear previous tournament result when starting new one
@@ -1591,7 +1793,7 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
           id: genId(), type: "doubles", date: matchDateIso,
           teams: m.teams, winnerTeam: m.winner,
           games: [{ a, b: b, winner: m.winner }],
-          teamNames: { t1: null, t2: null }, winTo, winBy,
+          teamNames: { t1: getTeamCustomName(m.teams[0]), t2: getTeamCustomName(m.teams[1]) }, winTo, winBy,
           team1Wins: m.winner === 0 ? 1 : 0,
           team2Wins: m.winner === 1 ? 1 : 0,
           venue: venue.trim()||null,
@@ -1608,11 +1810,49 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
     // Scroll to top so user sees the result
     setTimeout(() => { const mains = document.querySelectorAll("main"); const m = mains[mains.length-1]; if(m) m.scrollTop=0; window.scrollTo({top:0,behavior:"instant"}); }, 80);
     // Reset everything for the next tournament
-    clearFormat(); clearPlayerCount(); clearTIds(); clearBracket(); clearTNotes(); clearTVenue();
-    setMatchDate(isoToDatetimeLocal(new Date().toISOString()));
+    clearFormat(); clearPlayerCount(); clearTIds(); clearTeamNames(); clearBracket(); clearTNotes(); clearTVenue();
+    clearWinTo(); clearWinBy(); clearMatchDate();
     setStep(0);
     setCollapsed({});
   }
+
+  function clearAllTourney() {
+    clearFormat(); clearPlayerCount(); clearTIds(); clearTeamNames(); clearBracket();
+    clearTNotes(); clearTVenue(); clearWinTo(); clearWinBy(); clearMatchDate();
+    setStep(0);
+    setCollapsed({});
+    setErr("");
+    setSuccess("");
+  }
+
+  const tourneyResumeSummary = useMemo(() => {
+    const b = computedBracket || bracket;
+    if (!b) return t("tournament") || "Tournament";
+    const fmt = b.format === "se" ? (t("format_se") || "Single Elimination")
+              : b.format === "de" ? (t("format_de") || "Double Elimination")
+              : (t("format_rr") || "Round Robin");
+    const allMatches = (b.rounds || []).flatMap(r => r.matches || []);
+    const played = allMatches.filter(m => m.winner !== null).length;
+    const total = allMatches.length;
+    let phaseLabel = "Bracket ready";
+    if (b.champion) {
+      phaseLabel = "Ready to log";
+    } else {
+      const activeRound = (b.rounds || []).find(r => !(r.matches || []).every(m => m.winner !== null));
+      if (activeRound) {
+        phaseLabel = activeRound.name === "semifinal" ? "Semifinal"
+                   : activeRound.name === "final" ? "Final"
+                   : activeRound.name === "wb_sf" ? "Winners SF"
+                   : activeRound.name === "wb_final_and_lb_final" ? "Bracket Finals"
+                   : activeRound.name === "grand_final" ? "Grand Final"
+                   : activeRound.name === "all" ? "Round Robin"
+                   : activeRound.name;
+      }
+    }
+    const parts = [t("tournament") || "Tournament", fmt, phaseLabel];
+    if (played > 0) parts.push(`${played}/${total} played`);
+    return parts.join(" · ");
+  }, [computedBracket, bracket]);
 
   function cancelTournament() {
     clearBracket();
@@ -1689,6 +1929,12 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
           {Array.from({length: teamCount}).map((_, tIdx) => (
             <div key={tIdx} style={{background:theme.card, padding:10*z, borderRadius:8*z, border:`1px solid ${theme.border}`, minWidth:0, boxSizing:"border-box"}}>
               <div style={{fontSize:12*z, fontWeight:700, color:theme.sub, marginBottom:8*z}}>{t("team")} {tIdx+1}</div>
+              <input
+                style={{...S.input, padding:`${6*z}px ${8*z}px`, marginBottom:8*z}}
+                value={teamNames[tIdx] || ""}
+                onChange={e => updateTeamName(tIdx, e.target.value)}
+                placeholder={t("team_name_opt")||"Team Name (optional)"}
+              />
               <PlayerPicker opts={opts.map(o=>({...o,disabled:o.value&&tIds.includes(o.value)&&tIds[tIdx*2]!==o.value}))} value={tIds[tIdx*2]||""} onChange={v=>updateSlot(tIdx*2,v)} placeholder={t("player_1")} theme={theme}/>
               <div style={{height:8*z}}/>
               <PlayerPicker opts={opts.map(o=>({...o,disabled:o.value&&tIds.includes(o.value)&&tIds[tIdx*2+1]!==o.value}))} value={tIds[tIdx*2+1]||""} onChange={v=>updateSlot(tIdx*2+1,v)} placeholder={t("player_2")} theme={theme}/>
@@ -1717,10 +1963,7 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
               color:theme.sub, fontSize:11*z, cursor:"pointer",
               textAlign:"center", padding:`${6*z}px`
             }}
-            onClick={() => {
-              clearFormat(); clearPlayerCount(); clearTIds(); clearBracket(); clearTNotes(); clearTVenue();
-              setErr(""); setSuccess("");
-            }}>
+            onClick={clearAllTourney}>
             {t("reset_btn") || "🔄 Reset"}
           </button>
         </div>
@@ -1948,6 +2191,1195 @@ export function TournamentMode({ players: roster, state, set, nav, theme, user, 
       )}
 
       {step === 0 ? renderSetup() : renderBracket()}
+      {showResume && (
+        <ResumeSessionDialog
+          summary={tourneyResumeSummary}
+          onContinue={() => setShowResume(false)}
+          onCancel={() => { clearAllTourney(); setShowResume(false); }}
+          onDismiss={() => setShowResume(false)}
+          theme={theme}
+        />
+      )}
     </div>
   );
 }
+
+// ─── Rotation Mode (4–24 players, 1–6 courts, 4 modes, time-derived rounds) ───
+const ROTATION_MODE_CARDS = [
+  { id: "repeat",  icon: "🔁", title: "Repeat",      desc: "Rematches — plays a fair cycle and repeats it" },
+  { id: "variety", icon: "🔀", title: "Variety",     desc: "Most different opponents in the same time" },
+  { id: "full",    icon: "📋", title: "Full",        desc: "Every possible matchup once" },
+  { id: "teams",   icon: "🤝", title: "Team Battle", desc: "Same partner all day" },
+];
+
+function sameTeamSet(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  return [...a].sort().join("|") === [...b].sort().join("|");
+}
+
+function reconcileRotationLogged(plan, loggedByRound, stateMatches, rotationNum, baseTime) {
+  if (!plan || !Array.isArray(plan.roundsList)) {
+    return { loggedByRound: {}, loggedRoundCount: 0, loggedGameCount: 0, firstUnloggedIdx: 0 };
+  }
+  const allMatches = Array.isArray(stateMatches) ? stateMatches : [];
+  const byId = new Map(allMatches.map(m => [m.id, m]));
+  const result = {};
+  let loggedRoundCount = 0;
+  let loggedGameCount = 0;
+  let firstUnloggedIdx = -1;
+
+  plan.roundsList.forEach((round, ri) => {
+    const rawSaved = Array.isArray(loggedByRound?.[ri]) ? loggedByRound[ri] : [];
+    const roundMatched = [];
+    let allCourtsMatched = true;
+
+    round.courts.forEach((court, ci) => {
+      const saved = rawSaved[ci];
+      let live = saved?.id ? byId.get(saved.id) : null;
+      if (!live && baseTime > 0) {
+        live = allMatches.find(m => {
+          if (m.sysNoteKey !== "rotation_round_note") return false;
+          if (m.sysNoteVars?.num !== rotationNum) return false;
+          if (m.sysNoteVars?.round !== round.roundNumber) return false;
+          if (m.sysNoteVars?.total !== plan.rounds) return false;
+          if (m.date) {
+            const dt = Math.abs(new Date(m.date).getTime() - baseTime);
+            if (!isNaN(dt) && dt > 12 * 3600 * 1000) return false;
+          }
+          const t0 = m.teams?.[0] || [];
+          const t1 = m.teams?.[1] || [];
+          return (sameTeamSet(t0, court.teamA) && sameTeamSet(t1, court.teamB)) ||
+                 (sameTeamSet(t0, court.teamB) && sameTeamSet(t1, court.teamA));
+        }) || null;
+      }
+      if (live) {
+        roundMatched.push(live);
+        loggedGameCount++;
+      } else {
+        allCourtsMatched = false;
+      }
+    });
+
+    if (roundMatched.length > 0 && allCourtsMatched) {
+      result[ri] = roundMatched;
+      loggedRoundCount++;
+    } else if (roundMatched.length > 0) {
+      result[ri] = roundMatched;
+      if (firstUnloggedIdx === -1) firstUnloggedIdx = ri;
+    } else if (firstUnloggedIdx === -1) {
+      firstUnloggedIdx = ri;
+    }
+  });
+
+  if (firstUnloggedIdx === -1) firstUnloggedIdx = Math.max(0, plan.roundsList.length - 1);
+  return { loggedByRound: result, loggedRoundCount, loggedGameCount, firstUnloggedIdx };
+}
+
+export function RotationMode({ players, derivedPlayers, derivedMatches, state, set, nav, theme, user, showUndo }) {
+  const S = makeS(theme);
+  const z = theme.zoom || 1.0;
+
+  // Persisted setup + active session state — survives tab navigation, cleared on completion / Cancel / New Rotation.
+  const [selectedIds, setSelectedIds, clearSelectedIds] = usePersistentFormState("rotation:selectedIds", []);
+  const [courtCount, setCourtCount, clearCourtCount] = usePersistentFormState("rotation:courtCount", 1);
+  const [totalMinutes, setTotalMinutes, clearTotalMinutes] = usePersistentFormState("rotation:totalMinutes", 120);
+  const [winTo, setWinTo, clearWinTo] = usePersistentFormState("rotation:winTo", 11);
+  const winBy = 2;
+  const [minutesPerGame, setMinutesPerGame, clearMinutesPerGame] = usePersistentFormState("rotation:minutesPerGame", 10);
+  const [mode, setMode, clearMode] = usePersistentFormState("rotation:mode", "variety");
+  // For "teams" mode: ordered list of playerIds where pairs are [0,1], [2,3], ... and last is floater if odd
+  const [teamOrder, setTeamOrder, clearTeamOrder] = usePersistentFormState("rotation:teamOrder", []);
+  const [swapPickIdx, setSwapPickIdx] = useState(null);
+
+  // Flow state: "setup" | "plan" | "play"
+  const [step, setStep, clearStep] = usePersistentFormState("rotation:step", "setup");
+  const [plan, setPlan, clearPlan] = usePersistentFormState("rotation:plan", null);
+  const [err, setErr] = useState("");
+
+  // Play + Score state
+  const [currentRoundIdx, setCurrentRoundIdx, clearCurrentRoundIdx] = usePersistentFormState("rotation:currentRoundIdx", 0);
+  const [roundScores, setRoundScores, clearRoundScores] = usePersistentFormState("rotation:roundScores", []); // [{ [courtIdx]: { t1: "", t2: "" } }]
+  const [loggedByRound, setLoggedByRound, clearLoggedByRound] = usePersistentFormState("rotation:loggedByRound", {}); // { [roundIdx]: matchObj[] }
+  const [rotationNum, setRotationNum, clearRotationNum] = usePersistentFormState("rotation:rotationNum", 1);
+  const [baseTime, setBaseTime, clearBaseTime] = usePersistentFormState("rotation:baseTime", 0);
+  const [prePlayersSnap, setPrePlayersSnap, clearPrePlayersSnap] = usePersistentFormState("rotation:prePlayersSnap", []);
+  const [venue, setVenue, clearVenue] = usePersistentFormState("rotation:venue", "");
+  const [notes, setNotes, clearNotes] = usePersistentFormState("rotation:notes", "");
+
+  // Summary state (transient — derived from App's threaded derivedPlayers once the final round lands)
+  const [pendingSummary, setPendingSummary] = useState(null);
+  const summaryData = useMemo(() => {
+    if (!pendingSummary) return null;
+    const { allRotationMatches, snapForSummary, selectedIds: sumSelectedIds, rotationNum: sumRotNum, modeTitle } = pendingSummary;
+    const dMatches = derivedMatches || [];
+    const byId = new Map(dMatches.map(m => [m.id, m]));
+    const allLanded = allRotationMatches.every(m => {
+      const dm = byId.get(m.id);
+      return dm && dm.games?.[0]?.a === m.games?.[0]?.a && dm.games?.[0]?.b === m.games?.[0]?.b;
+    });
+    if (!allLanded) return null;
+    const postPlayers = derivedPlayers || players;
+    const baseSummary = computeSessionSummary(allRotationMatches, snapForSummary, postPlayers);
+    // Include any selected player who sat every round (defensive, won't happen in fair plans)
+    const presentIds = new Set(baseSummary.playerStats.map(ps => ps.id));
+    const getPostName = id => (postPlayers || []).find(p => p.id === id)?.name ?? "?";
+    const fullPlayerStats = [
+      ...baseSummary.playerStats,
+      ...sumSelectedIds.filter(id => !presentIds.has(id)).map(id => ({
+        id, name: getPostName(id), wins: 0, losses: 0, pointsFor: 0, pointsAgainst: 0, diff: 0, delta: 0,
+      })),
+    ];
+    const standings = deriveRoundRobinStandings(fullPlayerStats, sumSelectedIds);
+    return { ...baseSummary, standings, rotationNum: sumRotNum, modeTitle };
+  }, [pendingSummary, derivedMatches, derivedPlayers, players]);
+  const [copiedMsg, setCopiedMsg] = useState("");
+
+  // Reconcile persisted loggedByRound against state.matches (source of truth: never re-log, reflect Undo/History edits)
+  const reconciled = useMemo(() => {
+    if (step !== "play") return { loggedByRound: {}, loggedRoundCount: 0, loggedGameCount: 0, firstUnloggedIdx: 0 };
+    return reconcileRotationLogged(plan, loggedByRound, state.matches, rotationNum, baseTime);
+  }, [step, plan, loggedByRound, state.matches, rotationNum, baseTime]);
+
+  // Show Resume dialog on mount whenever a generated plan exists and is not yet finished
+  const [showResume, setShowResume] = useState(() => {
+    if (!plan || !Array.isArray(plan.roundsList) || plan.roundsList.length === 0) return false;
+    if (step === "summary") return false;
+    if (step !== "play") return true;
+    const initRec = reconcileRotationLogged(plan, loggedByRound, state.matches, rotationNum, baseTime);
+    return initRec.loggedRoundCount < plan.roundsList.length;
+  });
+
+  // On mount, if resuming in "play" step and currentRoundIdx is out of bounds or points at an already-logged round
+  // while unlogged rounds remain, advance to the first unlogged round so already-logged games are never re-logged.
+  useEffect(() => {
+    if (step === "play" && plan && Array.isArray(plan.roundsList) && plan.roundsList.length > 0) {
+      const initRec = reconcileRotationLogged(plan, loggedByRound, state.matches, rotationNum, baseTime);
+      const isCurrentComplete = Boolean(
+        initRec.loggedByRound[currentRoundIdx] &&
+        initRec.loggedByRound[currentRoundIdx].length === plan.roundsList[currentRoundIdx]?.courts?.length
+      );
+      if (currentRoundIdx >= plan.roundsList.length || (isCurrentComplete && initRec.loggedRoundCount < plan.roundsList.length)) {
+        setCurrentRoundIdx(initRec.firstUnloggedIdx);
+      }
+    }
+  }, []);
+
+  // Keep persisted loggedByRound synced when Undo/History removes a logged match
+  useEffect(() => {
+    if (!plan || step !== "play") return;
+    const savedKeys = Object.keys(loggedByRound || {});
+    const recKeys = Object.keys(reconciled.loggedByRound || {});
+    const changed = savedKeys.length !== recKeys.length || savedKeys.some(k => {
+      const a = (loggedByRound[k] || []).map(m => m.id).join(",");
+      const b = (reconciled.loggedByRound[k] || []).map(m => m.id).join(",");
+      return a !== b;
+    });
+    if (changed) {
+      setLoggedByRound(reconciled.loggedByRound);
+    }
+  }, [plan, step, reconciled, loggedByRound]);
+
+  const clearRotationSession = () => {
+    clearSelectedIds();
+    clearCourtCount();
+    clearTotalMinutes();
+    clearWinTo();
+    clearMinutesPerGame();
+    clearMode();
+    clearTeamOrder();
+    clearStep();
+    clearPlan();
+    clearCurrentRoundIdx();
+    clearRoundScores();
+    clearLoggedByRound();
+    clearRotationNum();
+    clearBaseTime();
+    clearPrePlayersSnap();
+    clearVenue();
+    clearNotes();
+    setSwapPickIdx(null);
+    setErr("");
+    setCopiedMsg("");
+  };
+
+  const rotationResumeSummary = useMemo(() => {
+    if (!plan || !Array.isArray(plan.roundsList)) return t("rotation") || "Rotation";
+    const pCount = selectedIds.length || Object.keys(plan.summary?.players || {}).length;
+    if (step === "play") {
+      const displayRound = Math.min(plan.rounds, (reconciled.firstUnloggedIdx ?? currentRoundIdx) + 1);
+      const gCount = reconciled.loggedGameCount;
+      const gPart = gCount > 0 ? ` · ${gCount} ${gCount === 1 ? "game" : "games"} logged` : "";
+      return `${t("rotation") || "Rotation"} · ${pCount} players · Round ${displayRound} of ${plan.rounds}${gPart}`;
+    }
+    return `${t("rotation") || "Rotation"} · ${pCount} players · Plan ready (${plan.rounds} rounds)`;
+  }, [plan, selectedIds, step, reconciled, currentRoundIdx]);
+
+  // Today's Players float-to-top + starred + alphabetical (same ordering as SessionMode)
+  const todayIds = (() => {
+    try { return JSON.parse(sessionStorage.getItem("ql_today_players") || "[]"); } catch { return []; }
+  })();
+  const sortedRoster = (() => {
+    const rawOpts = (players || []).map(p => ({ value: p.id, label: p.name }));
+    const priority = [...new Set([...todayIds, ...(state.favoredPlayerIds || [])].filter(Boolean))];
+    const ordered = sortOptionsAlpha(rawOpts, priority);
+    const byId = new Map((players || []).map(p => [p.id, p]));
+    return ordered.map(o => byId.get(o.value)).filter(Boolean);
+  })();
+
+  const getFullName = id => players.find(p => p.id === id)?.name ?? "?";
+  const getShortName = id => shortName(getFullName(id), isLargeZoom(z) ? "always" : "auto");
+
+  // Keep teamOrder in sync with selectedIds while preserving user swaps
+  const effectiveTeamOrder = useMemo(() => {
+    const kept = teamOrder.filter(id => selectedIds.includes(id));
+    const added = selectedIds.filter(id => !kept.includes(id));
+    return [...kept, ...added];
+  }, [teamOrder, selectedIds]);
+
+  const fixedTeams = useMemo(() => {
+    const pairs = [];
+    for (let i = 0; i + 1 < effectiveTeamOrder.length; i += 2) {
+      pairs.push([effectiveTeamOrder[i], effectiveTeamOrder[i + 1]]);
+    }
+    return pairs;
+  }, [effectiveTeamOrder]);
+
+  const floaterId = effectiveTeamOrder.length % 2 === 1
+    ? effectiveTeamOrder[effectiveTeamOrder.length - 1]
+    : null;
+
+  // Discard any generated plan whenever any setup input changes
+  const discardPlan = () => {
+    setPlan(null);
+    setErr("");
+    setSwapPickIdx(null);
+  };
+
+  const togglePlayer = (id) => {
+    discardPlan();
+    setSelectedIds(prev => {
+      if (prev.includes(id)) return prev.filter(x => x !== id);
+      if (prev.length >= 24) return prev;
+      return [...prev, id];
+    });
+  };
+
+  const loadTodaysPlayers = () => {
+    const valid = todayIds.filter(id => players.some(p => p.id === id)).slice(0, 24);
+    if (!valid.length) return;
+    discardPlan();
+    setSelectedIds(valid);
+    setTeamOrder(valid);
+  };
+
+  const clearPlayers = () => {
+    discardPlan();
+    setSelectedIds([]);
+    setTeamOrder([]);
+  };
+
+  const handleSwapSlot = (slotIdx) => {
+    if (swapPickIdx === null) {
+      setSwapPickIdx(slotIdx);
+      return;
+    }
+    if (swapPickIdx === slotIdx) {
+      setSwapPickIdx(null);
+      return;
+    }
+    const next = [...effectiveTeamOrder];
+    const tmp = next[swapPickIdx];
+    next[swapPickIdx] = next[slotIdx];
+    next[slotIdx] = tmp;
+    setTeamOrder(next);
+    setSwapPickIdx(null);
+    setPlan(null);
+    setErr("");
+  };
+
+  // Doubles ratings map for balance optimization (DEFAULT_RATING for unrated players)
+  const ratingsMap = useMemo(() => {
+    const map = {};
+    (players || []).forEach(p => {
+      map[p.id] = p.ratingDoubles ?? DEFAULT_RATING;
+    });
+    return map;
+  }, [players]);
+
+  // Live preview of derived rounds & time warnings before hitting Generate
+  const livePreview = useMemo(() => {
+    if (selectedIds.length < 4) return null;
+    return generateRotation({
+      playerIds: selectedIds,
+      courtCount,
+      totalMinutes,
+      minutesPerGame,
+      mode,
+      teams: mode === "teams" ? fixedTeams : null,
+      ratings: ratingsMap,
+    });
+  }, [selectedIds, courtCount, totalMinutes, minutesPerGame, mode, fixedTeams, ratingsMap]);
+
+  const handleGenerate = () => {
+    setErr("");
+    if (selectedIds.length < 4 || selectedIds.length > 24) {
+      setErr("Select between 4 and 24 players.");
+      return;
+    }
+    const res = generateRotation({
+      playerIds: selectedIds,
+      courtCount,
+      totalMinutes,
+      minutesPerGame,
+      mode,
+      teams: mode === "teams" ? fixedTeams : null,
+      ratings: ratingsMap,
+    });
+    if (!res.ok) {
+      if (res.reason === "not_enough_time") {
+        setErr(`Not enough time for this mode — needs at least ${res.minMinutes} min (${res.roundsNeeded} rounds at ${minutesPerGame} min/game).`);
+      } else {
+        setErr(`Cannot generate rotation (${res.reason}).`);
+      }
+      return;
+    }
+    setPlan(res.schedule);
+    setStep("plan");
+  };
+
+  const handleStartPlay = () => {
+    if (!plan) return;
+    const initialScores = plan.roundsList.map(r =>
+      r.courts.map(() => ({ t1: "", t2: "" }))
+    );
+    setRoundScores(initialScores);
+    setLoggedByRound({});
+    setCurrentRoundIdx(0);
+    setRotationNum(getSessionNum(state.matches, "Rotation"));
+    setBaseTime(Date.now());
+    // Persist slim pre-match snapshot (only id + ratingDoubles needed by computeSessionSummary)
+    setPrePlayersSnap(
+      (players || [])
+        .filter(p => selectedIds.includes(p.id))
+        .map(p => ({ id: p.id, ratingDoubles: p.ratingDoubles }))
+    );
+    setPendingSummary(null);
+    setErr("");
+    setStep("play");
+  };
+
+  const updateScore = (rIdx, cIdx, side, rawVal) => {
+    const clean = String(rawVal).replace(/[^0-9]/g, "");
+    setRoundScores(prev => prev.map((r, ri) =>
+      ri !== rIdx ? r : r.map((c, ci) => ci !== cIdx ? c : { ...c, [side]: clean })
+    ));
+    setErr("");
+  };
+
+  const stepScore = (rIdx, cIdx, side, delta) => {
+    setRoundScores(prev => prev.map((r, ri) => {
+      if (ri !== rIdx) return r;
+      return r.map((c, ci) => {
+        if (ci !== cIdx) return c;
+        const cur = parseInt(c[side], 10);
+        const base = isNaN(cur) ? 0 : cur;
+        const next = Math.max(0, Math.min(99, base + delta));
+        return { ...c, [side]: String(next) };
+      });
+    }));
+    setErr("");
+  };
+
+  const handleLogCurrentRound = () => {
+    if (!plan) return;
+    setErr("");
+    const round = plan.roundsList[currentRoundIdx];
+    const scoresForRound = roundScores[currentRoundIdx] || [];
+    const priorLogged = reconciled.loggedByRound[currentRoundIdx] || [];
+
+    // Compute starting global game offset so timestamps stagger 1 second apart
+    let seqOffset = 0;
+    for (let i = 0; i < currentRoundIdx; i++) {
+      seqOffset += plan.roundsList[i].courts.length;
+    }
+
+    const roundMatches = [];
+    for (let ci = 0; ci < round.courts.length; ci++) {
+      const court = round.courts[ci];
+      const sc = scoresForRound[ci] || {};
+      const s1 = parseInt(sc.t1, 10);
+      const s2 = parseInt(sc.t2, 10);
+      const courtPrefix = round.courts.length > 1 ? `Court ${court.courtNumber}: ` : "";
+      if (isNaN(s1) || isNaN(s2)) {
+        setErr(`${courtPrefix}${t("err_valid_scores")}`);
+        return;
+      }
+      const valid = validatePickleballScore(s1, s2, winTo, winBy);
+      if (!valid) {
+        setErr(`${courtPrefix}${t("err_invalid_score_fmt").replace("{winTo}", winTo).replace("{winBy}", winBy)}`);
+        return;
+      }
+      const winnerTeam = valid.winner;
+      const t1w = winnerTeam === 0 ? 1 : 0;
+      const t2w = winnerTeam === 1 ? 1 : 0;
+      const existing = priorLogged[ci];
+      const matchId = existing?.id || genId();
+      const matchIso = existing?.date || new Date(baseTime + (seqOffset + ci) * 1000).toISOString();
+      const roundNote = `${(t("rotation_round_note") || "Rotation #{num} Round {round} of {total}")
+        .replace("{num}", rotationNum)
+        .replace("{round}", round.roundNumber)
+        .replace("{total}", plan.rounds)}${notes.trim() ? " — " + notes.trim() : ""}`;
+      const teamNames = {
+        t1: court.teamA.map(getFullName).join(" & "),
+        t2: court.teamB.map(getFullName).join(" & "),
+      };
+
+      roundMatches.push({
+        id: matchId,
+        type: "doubles",
+        date: matchIso,
+        teams: [court.teamA, court.teamB],
+        winnerTeam,
+        games: [{ a: s1, b: s2, winner: winnerTeam }],
+        teamNames,
+        winTo,
+        winBy,
+        team1Wins: t1w,
+        team2Wins: t2w,
+        venue: venue.trim() || null,
+        notes: roundNote,
+        sysNoteKey: "rotation_round_note",
+        sysNoteVars: { num: rotationNum, round: round.roundNumber, total: plan.rounds },
+        userNote: notes.trim() || null,
+        loggedBy: user?.myPlayerId || "guest",
+      });
+    }
+
+    // Persist immediately — replace in place if editing a just-logged round, else append
+    const replaceIds = new Set(priorLogged.map(m => m.id));
+
+    set(s => {
+      const existing = s.matches || [];
+      if (replaceIds.size > 0) {
+        return {
+          ...s,
+          matches: [
+            ...existing.map(m => roundMatches.find(rm => rm.id === m.id) || m),
+            ...roundMatches.filter(rm => !existing.some(m => m.id === rm.id)),
+          ],
+        };
+      }
+      return { ...s, matches: [...existing, ...roundMatches] };
+    });
+
+    if (replaceIds.size === 0) {
+      showUndo?.(
+        roundMatches.map(m => m.id),
+        `${t("undo_rotation") || "Rotation game logged"} (R${round.roundNumber}/${plan.rounds})`
+      );
+    }
+
+    const nextLoggedByRound = { ...reconciled.loggedByRound, [currentRoundIdx]: roundMatches };
+    setLoggedByRound(nextLoggedByRound);
+
+    if (currentRoundIdx + 1 < plan.roundsList.length) {
+      setCurrentRoundIdx(currentRoundIdx + 1);
+    } else {
+      // Finished last round — capture pre-save snapshot; summary derives from App's threaded derivedPlayers
+      const allRotationMatches = [];
+      for (let i = 0; i < plan.roundsList.length; i++) {
+        (nextLoggedByRound[i] || []).forEach(m => allRotationMatches.push(m));
+      }
+      const snapForSummary = Array.isArray(prePlayersSnap) && prePlayersSnap.length > 0
+        ? prePlayersSnap
+        : (players || []).map(p => ({ id: p.id, ratingDoubles: p.ratingDoubles }));
+      const modeTitle = ROTATION_MODE_CARDS.find(m => m.id === mode)?.title || "Rotation";
+      setPendingSummary({
+        allRotationMatches,
+        snapForSummary,
+        selectedIds: [...selectedIds],
+        rotationNum,
+        modeTitle,
+      });
+      // Completion clears persisted session so leaving & returning starts fresh with no resume dialog
+      clearRotationSession();
+    }
+  };
+
+  const shareRecap = () => {
+    if (!summaryData) return;
+    const modeTitle = summaryData.modeTitle || ROTATION_MODE_CARDS.find(m => m.id === mode)?.title || "Rotation";
+    const lines = [`🏓 PickleRanks Rotation #${summaryData.rotationNum} (${modeTitle})`, ""];
+    summaryData.matchSummaries.forEach((m, i) => {
+      lines.push(`G${i + 1}: ${m.t1} vs ${m.t2} → ${m.score} (${m.winnerLabel} wins)`);
+    });
+    lines.push("");
+    lines.push("Standings:");
+    summaryData.standings.forEach(s => {
+      lines.push(`${s.rank}. ${s.name} ${s.wins}-${s.losses} (${s.winPctRounded}%, PF ${s.pointsFor} / PA ${s.pointsAgainst}, Avg ${formatAvgDiff(s.avgDiff)})`);
+    });
+    if (summaryData.standings[0]) {
+      const top = summaryData.standings[0];
+      lines.push("");
+      lines.push(`🏆 MVP: ${top.name} (${top.wins}${t("w_abbr") || "W"}-${top.losses}${t("l_abbr") || "L"}, Avg ${formatAvgDiff(top.avgDiff)})`);
+    }
+    lines.push(`🎯 ${t("session_summary_total_pts") || "Total Points"}: ${summaryData.totalPts}`);
+    const text = lines.join("\n");
+    if (navigator.share) {
+      navigator.share({ title: "PickleRanks Rotation", text }).catch(() => {});
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(() => {
+        setCopiedMsg("Copied recap!");
+        setTimeout(() => setCopiedMsg(""), 2500);
+      }).catch(() => {});
+    }
+  };
+
+  const resetRotation = () => {
+    clearRotationSession();
+    setPendingSummary(null);
+  };
+
+  // Helper styles for compact steppers
+  const stepperBtn = {
+    width: 34 * z, height: 34 * z, borderRadius: 8 * z,
+    border: `1px solid ${theme.border}`, background: theme.bg,
+    color: theme.text, fontSize: 16 * z, fontWeight: 800,
+    cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
+  };
+
+  return (
+    <div style={S.view}>
+      <MatchesSubNav active="rotation" nav={nav} theme={theme} players={players} favoredPlayerIds={state.favoredPlayerIds} />
+
+      <div style={{ paddingTop: 4 * z, paddingBottom: 6 * z, paddingLeft: 4 * z, paddingRight: 4 * z }}>
+        <div style={{ fontSize: 10 * z, color: theme.sub, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+          🔁 {t("rotation") || "Rotation"} — 4–24 {t("overview_players") || "Players"} · {summaryData ? "Summary" : step === "setup" ? "Setup" : step === "plan" ? "Plan" : `Round ${currentRoundIdx + 1} of ${plan?.rounds || 0}`}
+        </div>
+      </div>
+
+      {err && <Err msg={err} theme={theme} />}
+
+      {/* ══════════════ STEP 1: SETUP (never asks for rounds) ══════════════ */}
+      {!summaryData && step === "setup" && (
+        <>
+          {/* 1. Players (multi-select, order matters) */}
+          <Sec title={`1. Players (${selectedIds.length} selected · 4–24)`} theme={theme}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 * z, marginBottom: 8 * z }}>
+              <span style={{ fontSize: 10.5 * z, color: theme.sub }}>
+                Tap in order — selection order sets the schedule.
+              </span>
+              <div style={{ display: "flex", gap: 6 * z, flexShrink: 0 }}>
+                {todayIds.length > 0 && (
+                  <button
+                    onClick={loadTodaysPlayers}
+                    style={{ ...S.btnSecondary, marginTop: 0, padding: `${4 * z}px ${8 * z}px`, fontSize: 10 * z }}
+                  >
+                    Today ({todayIds.length})
+                  </button>
+                )}
+                {selectedIds.length > 0 && (
+                  <button
+                    onClick={clearPlayers}
+                    style={{ ...S.btnSecondary, marginTop: 0, padding: `${4 * z}px ${8 * z}px`, fontSize: 10 * z }}
+                  >
+                    {t("clear") || "Clear"}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {sortedRoster.length === 0 ? (
+              <Empty text={t("no_players")} theme={theme} />
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 6 * z }}>
+                {sortedRoster.map(p => {
+                  const selPos = selectedIds.indexOf(p.id);
+                  const on = selPos !== -1;
+                  const isToday = todayIds.includes(p.id);
+                  const isStar = (state.favoredPlayerIds || []).includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => togglePlayer(p.id)}
+                      style={{
+                        padding: `${7 * z}px ${5 * z}px`,
+                        borderRadius: 8 * z,
+                        boxSizing: "border-box",
+                        fontSize: Math.min(11 * z, 13),
+                        fontWeight: on ? 700 : 500,
+                        border: `1.5px solid ${on ? theme.accent : theme.border}`,
+                        background: on ? theme.accent + "22" : theme.bg,
+                        color: on ? theme.accent : theme.text,
+                        cursor: "pointer",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        textAlign: "left",
+                      }}
+                    >
+                      {on ? `#${selPos + 1} ` : isToday ? "• " : isStar ? "★ " : ""}{getShortName(p.id)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </Sec>
+
+          {/* 2. Courts + 3. Total Time + 4. Game Length */}
+          <Sec title="2. Courts, Time & Game Length" theme={theme}>
+            {/* Courts: stepper 1–6 */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingBottom: 10 * z, marginBottom: 10 * z, borderBottom: `1px solid ${theme.border}` }}>
+              <div>
+                <div style={{ fontSize: 12.5 * z, fontWeight: 700, color: theme.text }}>Courts</div>
+                <div style={{ fontSize: 10 * z, color: theme.sub }}>1–6 courts available</div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 * z }}>
+                <button style={stepperBtn} onClick={() => { discardPlan(); setCourtCount(c => Math.max(1, c - 1)); }} disabled={courtCount <= 1}>−</button>
+                <span style={{ fontSize: 16 * z, fontWeight: 800, color: theme.accent, minWidth: 24 * z, textAlign: "center", fontVariantNumeric: "tabular-nums" }}>{courtCount}</span>
+                <button style={stepperBtn} onClick={() => { discardPlan(); setCourtCount(c => Math.min(6, c + 1)); }} disabled={courtCount >= 6}>+</button>
+              </div>
+            </div>
+
+            {/* Total Time: stepper 30–240 in 15-min steps, default 120 */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingBottom: 10 * z, marginBottom: 10 * z, borderBottom: `1px solid ${theme.border}` }}>
+              <div>
+                <div style={{ fontSize: 12.5 * z, fontWeight: 700, color: theme.text }}>Total Time</div>
+                <div style={{ fontSize: 10 * z, color: theme.sub }}>Includes 10m warmup + 5m break</div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 * z }}>
+                <button style={stepperBtn} onClick={() => { discardPlan(); setTotalMinutes(m => Math.max(30, m - 15)); }} disabled={totalMinutes <= 30}>−</button>
+                <span style={{ fontSize: 15 * z, fontWeight: 800, color: theme.accent, minWidth: 56 * z, textAlign: "center", fontVariantNumeric: "tabular-nums" }}>{totalMinutes} min</span>
+                <button style={stepperBtn} onClick={() => { discardPlan(); setTotalMinutes(m => Math.min(240, m + 15)); }} disabled={totalMinutes >= 240}>+</button>
+              </div>
+            </div>
+
+            {/* Game Length: winTo (9 or 11) + minutesPerGame (7 / 10 / 15) */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 * z }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 * z }}>
+                <span style={{ fontSize: 12 * z, fontWeight: 700, color: theme.text }}>Target Score</span>
+                <div style={{ display: "flex", gap: 6 * z }}>
+                  {[9, 11].map(pts => (
+                    <button
+                      key={pts}
+                      onClick={() => { discardPlan(); setWinTo(pts); }}
+                      style={{
+                        ...S.btnSecondary, marginTop: 0, padding: `${6 * z}px ${12 * z}px`, fontSize: 11.5 * z,
+                        ...(winTo === pts ? S.toggleOn : {}),
+                      }}
+                    >
+                      Play to {pts}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 * z }}>
+                <span style={{ fontSize: 12 * z, fontWeight: 700, color: theme.text }}>Minutes / Game</span>
+                <div style={{ display: "flex", gap: 6 * z }}>
+                  {[7, 10, 15].map(mins => (
+                    <button
+                      key={mins}
+                      onClick={() => { discardPlan(); setMinutesPerGame(mins); }}
+                      style={{
+                        ...S.btnSecondary, marginTop: 0, padding: `${6 * z}px ${11 * z}px`, fontSize: 11.5 * z,
+                        ...(minutesPerGame === mins ? S.toggleOn : {}),
+                      }}
+                    >
+                      {mins}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </Sec>
+
+          {/* 5. Mode: 4 radio cards */}
+          <Sec title="3. Rotation Mode" theme={theme}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 * z }}>
+              {ROTATION_MODE_CARDS.map(mc => {
+                const active = mode === mc.id;
+                return (
+                  <button
+                    key={mc.id}
+                    onClick={() => { discardPlan(); setMode(mc.id); }}
+                    style={{
+                      textAlign: "left",
+                      padding: `${9 * z}px ${10 * z}px`,
+                      borderRadius: 10 * z,
+                      border: `1.5px solid ${active ? theme.accent : theme.border}`,
+                      background: active ? theme.accent + "1a" : theme.bg,
+                      cursor: "pointer",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 3 * z,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 5 * z }}>
+                      <span style={{ fontSize: 14 * z }}>{mc.icon}</span>
+                      <span style={{ fontSize: 12.5 * z, fontWeight: 800, color: active ? theme.accent : theme.text }}>{mc.title}</span>
+                    </div>
+                    <div style={{ fontSize: 10 * z, color: theme.sub, lineHeight: 1.35 }}>{mc.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </Sec>
+
+          {/* Team Picker step for "teams" mode BEFORE generating */}
+          {mode === "teams" && selectedIds.length >= 4 && (
+            <Sec title="4. Pick Fixed Teams" theme={theme}>
+              <div style={{ fontSize: 10.5 * z, color: theme.sub, marginBottom: 8 * z }}>
+                Tap any two player slots to swap partners before generating.
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 * z }}>
+                {fixedTeams.map((pair, ti) => (
+                  <div key={ti} style={{ display: "flex", alignItems: "center", gap: 6 * z, background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: 8 * z, padding: `${6 * z}px ${8 * z}px` }}>
+                    <span style={{ fontSize: 10 * z, fontWeight: 800, color: theme.accent, minWidth: 44 * z }}>Team {ti + 1}</span>
+                    {[0, 1].map(slot => {
+                      const flatIdx = ti * 2 + slot;
+                      const picked = swapPickIdx === flatIdx;
+                      return (
+                        <button
+                          key={slot}
+                          onClick={() => handleSwapSlot(flatIdx)}
+                          style={{
+                            flex: 1, minWidth: 0, padding: `${6 * z}px ${6 * z}px`,
+                            borderRadius: 6 * z, fontSize: 11.5 * z, fontWeight: 700,
+                            border: `1.5px solid ${picked ? "#f0c040" : theme.border}`,
+                            background: picked ? "rgba(240,192,64,0.18)" : theme.card,
+                            color: picked ? "#f0c040" : theme.text,
+                            cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                          }}
+                        >
+                          {getShortName(pair[slot])}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+
+                {floaterId && (
+                  <div style={{ background: "rgba(240,192,64,0.10)", border: "1px solid rgba(240,192,64,0.45)", borderRadius: 8 * z, padding: `${8 * z}px ${10 * z}px` }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 * z, marginBottom: 4 * z }}>
+                      <span style={{ fontSize: 11 * z, fontWeight: 800, color: "#f0c040" }}>🔄 Floater (odd count)</span>
+                      <button
+                        onClick={() => handleSwapSlot(effectiveTeamOrder.length - 1)}
+                        style={{
+                          padding: `${4 * z}px ${10 * z}px`, borderRadius: 6 * z, fontSize: 11.5 * z, fontWeight: 700,
+                          border: `1.5px solid ${swapPickIdx === effectiveTeamOrder.length - 1 ? "#f0c040" : "rgba(240,192,64,0.5)"}`,
+                          background: swapPickIdx === effectiveTeamOrder.length - 1 ? "rgba(240,192,64,0.25)" : theme.card,
+                          color: theme.text, cursor: "pointer",
+                        }}
+                      >
+                        {getShortName(floaterId)}
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 10 * z, color: theme.sub, lineHeight: 1.4 }}>
+                      {getShortName(floaterId)} subs in for whoever sits out — fixed teams stay fixed whenever both members are present.
+                    </div>
+                  </div>
+                )}
+              </div>
+            </Sec>
+          )}
+
+          {/* Live derived-rounds preview or time warning */}
+          {livePreview && (
+            <div style={{
+              background: livePreview.ok ? theme.card : "rgba(240,168,48,0.12)",
+              border: `1px solid ${livePreview.ok ? theme.border : "rgba(240,168,48,0.5)"}`,
+              borderRadius: 10 * z,
+              padding: `${10 * z}px ${12 * z}px`,
+              marginBottom: 10 * z,
+              fontSize: 11.5 * z,
+            }}>
+              {livePreview.ok ? (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 * z }}>
+                  <span style={{ fontWeight: 700, color: theme.text }}>
+                    📅 {livePreview.schedule.rounds} rounds · {livePreview.schedule.courtsUsed} court{livePreview.schedule.courtsUsed > 1 ? "s" : ""}
+                  </span>
+                  <span style={{ color: theme.accent, fontWeight: 700 }}>
+                    Est. {livePreview.schedule.estimatedMinutes} min
+                  </span>
+                </div>
+              ) : livePreview.reason === "not_enough_time" ? (
+                <div style={{ color: "#f0a830", fontWeight: 700, lineHeight: 1.4 }}>
+                  ⚠️ Needs at least {livePreview.minMinutes} min ({livePreview.roundsNeeded} rounds at {minutesPerGame}m/game). You have {totalMinutes} min ({livePreview.roundsAvailable} rounds).
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          <button
+            onClick={handleGenerate}
+            disabled={selectedIds.length < 4}
+            style={{
+              ...S.btn,
+              opacity: selectedIds.length < 4 ? 0.45 : 1,
+              cursor: selectedIds.length < 4 ? "not-allowed" : "pointer",
+            }}
+          >
+            Generate plan →
+          </button>
+        </>
+      )}
+
+      {/* ══════════════ STEP 2: PLAN VIEW ══════════════ */}
+      {!summaryData && step === "plan" && plan && (() => {
+        const pStats = Object.values(plan.summary.players);
+        const minG = Math.min(...pStats.map(x => x.gamesPlayed));
+        const maxG = Math.max(...pStats.map(x => x.gamesPlayed));
+        const minS = Math.min(...pStats.map(x => x.sitOuts));
+        const maxS = Math.max(...pStats.map(x => x.sitOuts));
+        const playsText = minG === maxG ? `${minG}` : `${minG}–${maxG}`;
+        const sitsText = minS === maxS ? `${minS}` : `${minS}–${maxS}`;
+
+        return (
+          <>
+            <Sec title={`Rotation Plan · ${plan.rounds} Rounds (~${plan.estimatedMinutes} min)`} theme={theme}>
+              <div style={{
+                background: theme.accent + "14",
+                border: `1px solid ${theme.accent}44`,
+                borderRadius: 8 * z,
+                padding: `${8 * z}px ${10 * z}px`,
+                marginBottom: 10 * z,
+                fontSize: 11.5 * z,
+                color: theme.text,
+                fontWeight: 600,
+              }}>
+                Each player plays <strong>{playsText}</strong>, sits <strong>{sitsText}</strong> · {plan.courtsUsed} court{plan.courtsUsed > 1 ? "s" : ""} · Play to {winTo} · {t("rotation_avg_gap") || "Avg gap"} <strong>{(plan.summary?.avgGap ?? 0).toFixed(2)}</strong>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 * z }}>
+                {plan.roundsList.map(r => (
+                  <div key={r.roundNumber} style={{
+                    background: theme.bg,
+                    border: `1px solid ${theme.border}`,
+                    borderRadius: 8 * z,
+                    padding: `${7 * z}px ${9 * z}px`,
+                    fontSize: 11.5 * z,
+                  }}>
+                    <div style={{ display: "flex", alignItems: "baseline", gap: 6 * z, flexWrap: "wrap" }}>
+                      <span style={{ fontWeight: 800, color: theme.accent, flexShrink: 0 }}>Round {r.roundNumber}</span>
+                      <span style={{ color: theme.sub }}>—</span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        {r.courts.map(c => (
+                          <div key={c.courtNumber} style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 6 * z, color: theme.text, fontWeight: 600, lineHeight: 1.4 }}>
+                            <span style={{ minWidth: 0 }}>
+                              {r.courts.length > 1 && <span style={{ color: theme.sub, fontSize: 10 * z, marginRight: 4 * z }}>C{c.courtNumber}:</span>}
+                              {c.teamA.map(getShortName).join(" & ")} <span style={{ color: theme.sub, fontWeight: 400 }}>vs</span> {c.teamB.map(getShortName).join(" & ")}
+                            </span>
+                            <span style={{ fontSize: 10 * z, color: theme.sub, fontWeight: 500, flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>
+                              {t("rotation_gap") || "gap"} {(c.gap ?? 0).toFixed(2)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {r.sitOuts.length > 0 && (
+                        <span style={{ fontSize: 10.5 * z, color: theme.sub, flexShrink: 0 }}>
+                          Sits: {r.sitOuts.map(getShortName).join(", ")}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Sec>
+
+            <div style={{ display: "flex", gap: 8 * z }}>
+              <button
+                onClick={() => { setPlan(null); setStep("setup"); }}
+                style={{ ...S.btnSecondary, flex: 1, marginTop: 0 }}
+              >
+                ← Edit
+              </button>
+              <button
+                onClick={handleStartPlay}
+                style={{ ...S.btn, flex: 2, marginTop: 0 }}
+              >
+                ▶ Start Rotation
+              </button>
+            </div>
+          </>
+        );
+      })()}
+
+      {/* ══════════════ STEP 3: PLAY + SCORE (current round only, large) ══════════════ */}
+      {!summaryData && step === "play" && plan && (() => {
+        const round = plan.roundsList[currentRoundIdx];
+        if (!round) return null;
+        const scoresForRound = roundScores[currentRoundIdx] || [];
+        const isEditingLogged = !!(reconciled.loggedByRound[currentRoundIdx]?.length);
+        const isLast = currentRoundIdx === plan.roundsList.length - 1;
+        const pct = Math.round(((currentRoundIdx + 1) / plan.roundsList.length) * 100);
+
+        return (
+          <>
+            {/* Progress bar */}
+            <div style={{ marginBottom: 10 * z }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 * z, color: theme.sub, fontWeight: 700, marginBottom: 4 * z }}>
+                <span>Round {round.roundNumber} of {plan.rounds}</span>
+                <span>First to {winTo}, win by {winBy}</span>
+              </div>
+              <div style={{ height: 5 * z, background: theme.border, borderRadius: 3 * z, overflow: "hidden" }}>
+                <div style={{ width: `${pct}%`, height: "100%", background: theme.accent, transition: "width 0.25s" }} />
+              </div>
+            </div>
+
+            {/* Current round court card(s) — large & prominent */}
+            {round.courts.map((court, ci) => {
+              const sc = scoresForRound[ci] || { t1: "", t2: "" };
+              const s1 = parseInt(sc.t1, 10);
+              const s2 = parseInt(sc.t2, 10);
+              const bothFilled = sc.t1 !== "" && sc.t2 !== "" && !isNaN(s1) && !isNaN(s2);
+              const valid = bothFilled ? validatePickleballScore(s1, s2, winTo, winBy) : null;
+              const isIllegal = bothFilled && !valid;
+              const winner = valid ? valid.winner : null;
+
+              const t1Label = court.teamA.map(getShortName).join(" & ");
+              const t2Label = court.teamB.map(getShortName).join(" & ");
+
+              return (
+                <div
+                  key={court.courtNumber}
+                  style={{
+                    background: theme.card,
+                    border: `1.5px solid ${isIllegal ? "#e05050" : winner !== null ? theme.accent : theme.border}`,
+                    borderRadius: 12 * z,
+                    padding: `${14 * z}px ${12 * z}px`,
+                    marginBottom: 10 * z,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 * z }}>
+                    <span style={{ fontSize: 11 * z, fontWeight: 800, color: theme.accent, textTransform: "uppercase", letterSpacing: "0.6px" }}>
+                      Round {round.roundNumber}{round.courts.length > 1 ? ` · Court ${court.courtNumber}` : ""}
+                    </span>
+                    {isEditingLogged && (
+                      <span style={{ fontSize: 10 * z, fontWeight: 700, color: "#50c878" }}>✓ Logged (editing)</span>
+                    )}
+                  </div>
+
+                  {/* Team A large row + stepper */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 * z, marginBottom: 12 * z }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 10 * z, color: theme.sub, fontWeight: 700, textTransform: "uppercase" }}>Team A</div>
+                      <div style={{
+                        fontSize: 16 * z, fontWeight: 800,
+                        color: winner === 0 ? theme.accent : theme.text,
+                        overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                      }}>
+                        {winner === 0 ? "✓ " : ""}{t1Label}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 * z, flexShrink: 0 }}>
+                      <button style={stepperBtn} onClick={() => stepScore(currentRoundIdx, ci, "t1", -1)}>−</button>
+                      <input
+                        type="number" min="0" max="99" placeholder="0"
+                        value={sc.t1}
+                        onChange={e => updateScore(currentRoundIdx, ci, "t1", e.target.value)}
+                        style={{
+                          width: 48 * z, height: 38 * z, textAlign: "center",
+                          fontSize: 18 * z, fontWeight: 800, borderRadius: 8 * z,
+                          border: `1.5px solid ${winner === 0 ? theme.accent : theme.border}`,
+                          background: theme.bg, color: theme.text, fontVariantNumeric: "tabular-nums",
+                        }}
+                      />
+                      <button style={stepperBtn} onClick={() => stepScore(currentRoundIdx, ci, "t1", 1)}>+</button>
+                    </div>
+                  </div>
+
+                  <div style={{ textAlign: "center", fontSize: 10 * z, color: theme.sub, fontWeight: 700, margin: `${-4 * z}px 0 ${8 * z}px` }}>VS</div>
+
+                  {/* Team B large row + stepper */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 * z }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 10 * z, color: theme.sub, fontWeight: 700, textTransform: "uppercase" }}>Team B</div>
+                      <div style={{
+                        fontSize: 16 * z, fontWeight: 800,
+                        color: winner === 1 ? theme.accent : theme.text,
+                        overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                      }}>
+                        {winner === 1 ? "✓ " : ""}{t2Label}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 * z, flexShrink: 0 }}>
+                      <button style={stepperBtn} onClick={() => stepScore(currentRoundIdx, ci, "t2", -1)}>−</button>
+                      <input
+                        type="number" min="0" max="99" placeholder="0"
+                        value={sc.t2}
+                        onChange={e => updateScore(currentRoundIdx, ci, "t2", e.target.value)}
+                        style={{
+                          width: 48 * z, height: 38 * z, textAlign: "center",
+                          fontSize: 18 * z, fontWeight: 800, borderRadius: 8 * z,
+                          border: `1.5px solid ${winner === 1 ? theme.accent : theme.border}`,
+                          background: theme.bg, color: theme.text, fontVariantNumeric: "tabular-nums",
+                        }}
+                      />
+                      <button style={stepperBtn} onClick={() => stepScore(currentRoundIdx, ci, "t2", 1)}>+</button>
+                    </div>
+                  </div>
+
+                  {isIllegal && (
+                    <div style={{ marginTop: 10 * z, fontSize: 11 * z, color: "#e05050", fontWeight: 700 }}>
+                      ⚠️ {t("err_invalid_score_fmt").replace("{winTo}", winTo).replace("{winBy}", winBy)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Sitting out banner */}
+            {round.sitOuts.length > 0 && (
+              <div style={{
+                background: theme.bg, border: `1px solid ${theme.border}`,
+                borderRadius: 10 * z, padding: `${9 * z}px ${12 * z}px`,
+                marginBottom: 10 * z, display: "flex", alignItems: "center", justifyContent: "space-between",
+              }}>
+                <span style={{ fontSize: 11 * z, color: theme.sub, fontWeight: 700, textTransform: "uppercase" }}>🪑 Sitting out</span>
+                <span style={{ fontSize: 13 * z, color: theme.text, fontWeight: 700 }}>
+                  {round.sitOuts.map(getShortName).join(", ")}
+                </span>
+              </div>
+            )}
+
+            {/* Optional venue / notes */}
+            <div style={{ display: "flex", gap: 6 * z, marginBottom: 10 * z }}>
+              <input
+                style={{ ...S.input, flex: 1, fontSize: 11.5 * z, padding: `${7 * z}px ${9 * z}px` }}
+                placeholder={t("venue_opt") || "Venue (optional)"}
+                value={venue}
+                onChange={e => setVenue(e.target.value)}
+              />
+              <input
+                style={{ ...S.input, flex: 1, fontSize: 11.5 * z, padding: `${7 * z}px ${9 * z}px` }}
+                placeholder={t("notes_optional") || "Notes (optional)"}
+                value={notes}
+                onChange={e => setNotes(e.target.value)}
+              />
+            </div>
+
+            {/* Action buttons — allow stepping back to edit a just-logged score, never editing schedule */}
+            <div style={{ display: "flex", gap: 8 * z }}>
+              {currentRoundIdx > 0 && (
+                <button
+                  onClick={() => { setErr(""); setCurrentRoundIdx(i => i - 1); }}
+                  style={{ ...S.btnSecondary, marginTop: 0, flex: 1 }}
+                >
+                  ‹ Prev
+                </button>
+              )}
+              <button
+                onClick={handleLogCurrentRound}
+                style={{ ...S.btn, marginTop: 0, flex: 2 }}
+              >
+                {isEditingLogged
+                  ? (isLast ? "Update score & finish" : "Update score & next →")
+                  : (isLast ? "Log game & finish 🏆" : "Log game & next →")}
+              </button>
+            </div>
+          </>
+        );
+      })()}
+
+      {/* ══════════════ STEP 4: SUMMARY (ranked table + share recap) ══════════════ */}
+      {summaryData && (
+        <>
+          <Sec title={`🏆 Rotation #${summaryData.rotationNum} Standings`} theme={theme}>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 * z, fontVariantNumeric: "tabular-nums" }}>
+                <thead>
+                  <tr style={{ borderBottom: `1.5px solid ${theme.border}`, color: theme.sub, fontSize: 9.5 * z, textTransform: "uppercase" }}>
+                    <th style={{ textAlign: "left", padding: `${6 * z}px ${4 * z}px` }}>#</th>
+                    <th style={{ textAlign: "left", padding: `${6 * z}px ${4 * z}px` }}>Player</th>
+                    <th style={{ textAlign: "center", padding: `${6 * z}px ${4 * z}px` }}>W-L</th>
+                    <th style={{ textAlign: "right", padding: `${6 * z}px ${4 * z}px` }}>Win%</th>
+                    <th style={{ textAlign: "right", padding: `${6 * z}px ${4 * z}px` }}>PF</th>
+                    <th style={{ textAlign: "right", padding: `${6 * z}px ${4 * z}px` }}>PA</th>
+                    <th style={{ textAlign: "right", padding: `${6 * z}px ${4 * z}px` }}>Avg +/-</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summaryData.standings.map(row => {
+                    const avgText = formatAvgDiff(row.avgDiff);
+                    const avgColor = row.avgDiff > 0.004 ? "#50c878" : row.avgDiff < -0.004 ? "#e05050" : theme.sub;
+                    return (
+                      <tr key={row.id} style={{ borderBottom: `1px solid ${theme.border}` }}>
+                        <td style={{ padding: `${7 * z}px ${4 * z}px`, fontWeight: 800, color: row.rank === 1 ? "#f0c040" : theme.sub }}>
+                          {row.rank === 1 ? "🥇" : row.rank === 2 ? "🥈" : row.rank === 3 ? "🥉" : row.rank}
+                        </td>
+                        <td style={{ padding: `${7 * z}px ${4 * z}px`, fontWeight: 700, color: theme.text, maxWidth: 110 * z, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {shortName(row.name, isLargeZoom(z) ? "always" : "auto")}
+                        </td>
+                        <td style={{ padding: `${7 * z}px ${4 * z}px`, textAlign: "center", color: theme.text, fontWeight: 600 }}>
+                          {row.wins}-{row.losses}
+                        </td>
+                        <td style={{ padding: `${7 * z}px ${4 * z}px`, textAlign: "right", color: theme.text, fontWeight: 700 }}>
+                          {row.winPctRounded}%
+                        </td>
+                        <td style={{ padding: `${7 * z}px ${4 * z}px`, textAlign: "right", color: theme.sub }}>
+                          {row.pointsFor}
+                        </td>
+                        <td style={{ padding: `${7 * z}px ${4 * z}px`, textAlign: "right", color: theme.sub }}>
+                          {row.pointsAgainst}
+                        </td>
+                        <td style={{ padding: `${7 * z}px ${4 * z}px`, textAlign: "right", fontWeight: 800, color: avgColor }}>
+                          {avgText}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Highlights */}
+            <div style={{ display: "flex", gap: 8 * z, marginTop: 12 * z }}>
+              {summaryData.standings[0] && (
+                <div style={{ flex: 1, background: "rgba(80,200,120,0.1)", border: "1px solid #50c87844", borderRadius: 10 * z, padding: 9 * z }}>
+                  <div style={{ fontSize: 9.5 * z, color: theme.sub }}>🏆 {t("session_summary_mvp") || "MVP"}</div>
+                  <div style={{ fontWeight: 800, fontSize: 12 * z, color: "#50c878", marginTop: 2 * z }}>
+                    {summaryData.standings[0].name} ({summaryData.standings[0].wins}-{summaryData.standings[0].losses})
+                  </div>
+                </div>
+              )}
+              <div style={{ flex: 1, background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: 10 * z, padding: 9 * z }}>
+                <div style={{ fontSize: 9.5 * z, color: theme.sub }}>🎯 {t("session_summary_total_pts") || "Total Points"}</div>
+                <div style={{ fontWeight: 800, fontSize: 12 * z, color: theme.text, marginTop: 2 * z }}>{summaryData.totalPts}</div>
+              </div>
+            </div>
+          </Sec>
+
+          <CollapsibleSec title={t("session_summary_results") || "Match Results"} theme={theme}>
+            {summaryData.matchSummaries.map((m, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 * z, fontSize: 11 * z, padding: `${5 * z}px 0`, borderBottom: `1px solid ${theme.border}` }}>
+                <span style={{ color: theme.sub, fontWeight: 700, flexShrink: 0 }}>G{i + 1}</span>
+                <span style={{ color: theme.text, flex: 1, textAlign: "center", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.t1} vs {m.t2}</span>
+                <span style={{ fontWeight: 700, color: "#50c878", flexShrink: 0 }}>{m.score}</span>
+              </div>
+            ))}
+          </CollapsibleSec>
+
+          <div style={{ display: "flex", gap: 8 * z }}>
+            <button onClick={shareRecap} style={{ ...S.btnSecondary, flex: 1, marginTop: 0 }}>
+              {copiedMsg || (t("session_summary_share") || "📤 Share Recap")}
+            </button>
+            <button onClick={resetRotation} style={{ ...S.btn, flex: 1, marginTop: 0 }}>
+              New Rotation
+            </button>
+          </div>
+        </>
+      )}
+      {showResume && !summaryData && (
+        <ResumeSessionDialog
+          summary={rotationResumeSummary}
+          onContinue={() => setShowResume(false)}
+          onCancel={() => { clearRotationSession(); setPendingSummary(null); setShowResume(false); }}
+          onDismiss={() => setShowResume(false)}
+          theme={theme}
+        />
+      )}
+    </div>
+  );
+}
+

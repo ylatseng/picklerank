@@ -14,6 +14,9 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
   const [t2p1, setT2p1] = useState(compareIds?.[1]||"");
   const [t1p2, setT1p2] = useState("");
   const [t2p2, setT2p2] = useState("");
+  const [expandedH2hKey, setExpandedH2hKey] = useState(null);
+  const h2hKey = `${format}|${t1p1}|${t1p2}|${t2p1}|${t2p2}`;
+  const showAllH2h = expandedH2hKey === h2hKey;
 
   // Dynamic Duplicate Check & Ready State
   const ids = format === "singles" ? [t1p1, t2p1] : [t1p1, t1p2, t2p1, t2p2];
@@ -58,21 +61,38 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
   const getName = id => players.find(p=>p.id===id)?.name??"?";
 
   let r1 = 3, r2 = 3, t1Name = `${t("team")} 1`, t2Name = `${t("team")} 2`;
+  let t1SubNote = "", t2SubNote = "";
     if (isReady) {
         if (format === "singles") {
             // FIX: Explicitly check if they have played Singles. If not, steal their Doubles rating!
-            r1 = (p1?.singlesPlayed > 0 ? p1?.ratingSingles : p1?.ratingDoubles) || p1?.baseRating || 3;
-            r2 = (p2?.singlesPlayed > 0 ? p2?.ratingSingles : p2?.ratingDoubles) || p2?.baseRating || 3;
+            const p1Sub = !(p1?.singlesPlayed > 0);
+            const p2Sub = !(p2?.singlesPlayed > 0);
+            r1 = (!p1Sub ? p1?.ratingSingles : p1?.ratingDoubles) || p1?.baseRating || 3;
+            r2 = (!p2Sub ? p2?.ratingSingles : p2?.ratingDoubles) || p2?.baseRating || 3;
             t1Name = p1?.name || "?";
             t2Name = p2?.name || "?";
+            const subLbl = t("using_format_rating").replace("{format}", t("match_type_doubles"));
+            if (p1Sub) t1SubNote = subLbl;
+            if (p2Sub) t2SubNote = subLbl;
         } else {
             // Same logic for Doubles: if they've never played Doubles, steal their Singles rating!
-            r1 = (((p1?.doublesPlayed > 0 ? p1?.ratingDoubles : p1?.ratingSingles) || p1?.baseRating || 3) + 
-                  ((p3?.doublesPlayed > 0 ? p3?.ratingDoubles : p3?.ratingSingles) || p3?.baseRating || 3)) / 2;
-            r2 = (((p2?.doublesPlayed > 0 ? p2?.ratingDoubles : p2?.ratingSingles) || p2?.baseRating || 3) + 
-                  ((p4?.doublesPlayed > 0 ? p4?.ratingDoubles : p4?.ratingSingles) || p4?.baseRating || 3)) / 2;
+            const p1Sub = !(p1?.doublesPlayed > 0);
+            const p3Sub = !(p3?.doublesPlayed > 0);
+            const p2Sub = !(p2?.doublesPlayed > 0);
+            const p4Sub = !(p4?.doublesPlayed > 0);
+            r1 = (((!p1Sub ? p1?.ratingDoubles : p1?.ratingSingles) || p1?.baseRating || 3) + 
+                  ((!p3Sub ? p3?.ratingDoubles : p3?.ratingSingles) || p3?.baseRating || 3)) / 2;
+            r2 = (((!p2Sub ? p2?.ratingDoubles : p2?.ratingSingles) || p2?.baseRating || 3) + 
+                  ((!p4Sub ? p4?.ratingDoubles : p4?.ratingSingles) || p4?.baseRating || 3)) / 2;
             t1Name = `${initials(p1?.name)} & ${initials(p3?.name)}`;
             t2Name = `${initials(p2?.name)} & ${initials(p4?.name)}`;
+            const subLbl = t("using_format_rating").replace("{format}", t("match_type_singles"));
+            if (p1Sub && p3Sub) t1SubNote = subLbl;
+            else if (p1Sub) t1SubNote = `${initials(p1?.name)}: ${subLbl}`;
+            else if (p3Sub) t1SubNote = `${initials(p3?.name)}: ${subLbl}`;
+            if (p2Sub && p4Sub) t2SubNote = subLbl;
+            else if (p2Sub) t2SubNote = `${initials(p2?.name)}: ${subLbl}`;
+            else if (p4Sub) t2SubNote = `${initials(p4?.name)}: ${subLbl}`;
         }
     }
 
@@ -153,6 +173,10 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
             <div style={{display:"flex", gap:12*z, textAlign:"center"}}>
               <div style={{flex:1, background:theme.bg, padding:10*z, borderRadius:8*z, border:`1px solid ${theme.border}`}}>
                 <div style={{fontSize:12*z, fontWeight:600}}>{t1Name}</div>
+                <div style={{fontSize:11*z, color:theme.sub, marginTop:2*z, fontVariantNumeric:"tabular-nums"}}>
+                  {r1.toFixed(3)}
+                  {t1SubNote && <div style={{fontSize:9.5*z, color:theme.sub, fontStyle:"italic", marginTop:1*z}}>({t1SubNote})</div>}
+                </div>
                 <div style={{fontSize:18*z, color:"#50c878", fontWeight:800, marginTop:4*z}}>{(exp*100).toFixed(1)}%</div>
                 <div style={{fontSize:10*z, color:theme.sub}}>{t("prob_win")}</div>
                 <div style={{marginTop:12*z, fontSize:11*z, color:theme.sub}}>
@@ -161,6 +185,10 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
               </div>
               <div style={{flex:1, background:theme.bg, padding:10*z, borderRadius:8*z, border:`1px solid ${theme.border}`}}>
                 <div style={{fontSize:12*z, fontWeight:600}}>{t2Name}</div>
+                <div style={{fontSize:11*z, color:theme.sub, marginTop:2*z, fontVariantNumeric:"tabular-nums"}}>
+                  {r2.toFixed(3)}
+                  {t2SubNote && <div style={{fontSize:9.5*z, color:theme.sub, fontStyle:"italic", marginTop:1*z}}>({t2SubNote})</div>}
+                </div>
                 <div style={{fontSize:18*z, color:"#40a0e0", fontWeight:800, marginTop:4*z}}>{((1-exp)*100).toFixed(1)}%</div>
                 <div style={{fontSize:10*z, color:theme.sub}}>{t("prob_win")}</div>
                 <div style={{marginTop:12*z, fontSize:11*z, color:theme.sub}}>
@@ -461,37 +489,58 @@ export default function Compare({players,matches,compareIds,set,nav,theme,state,
                 <div style={{fontSize:10*z,color:theme.sub,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:6*z}}>
                   {t("match_history")||"Match History"}
                 </div>
-                {h2h.matches.slice(0,8).map((m, idx) => {
-                  const m_t1n=m.teamNames?.t1||m.teams?.[0]?.map(getName).join(" & ")||t("tbd");
-                  const m_t2n=m.teamNames?.t2||m.teams?.[1]?.map(getName).join(" & ")||t("tbd");
-                  const scoreStr = (m.games||[]).map(g=>`${g.a}–${g.b}`).join("  ");
-                  const winnerColor = m.t1won ? "#50c878" : "#40a0e0";
+                {(() => {
+                  const visibleH2h = showAllH2h ? h2h.matches : h2h.matches.slice(0, 8);
                   return (
-                    <div key={m.id} style={{
-                      display:"flex", alignItems:"center", gap:8*z,
-                      padding:`${7*z}px 0`,
-                      borderBottom: idx < Math.min(h2h.matches.length,8)-1 ? `1px solid ${theme.border}` : "none"
-                    }}>
-                      <div style={{
-                        width:3*z, alignSelf:"stretch", borderRadius:2*z,
-                        background: winnerColor, flexShrink:0
-                      }}/>
-                      <div style={{flex:1, minWidth:0}}>
-                        <div style={{fontSize:12*z, fontWeight:700, color:theme.text}}>
-                          {m.t1won ? t1Name : t2Name} wins
-                        </div>
-                        <div style={{fontSize:11*z, color:theme.sub, marginTop:2*z}}>
-                          {scoreStr} · {fmtDate(m.date)}
-                        </div>
-                      </div>
-                      <div style={{
-                        fontSize:11*z, fontWeight:800, color:winnerColor,
-                        background:winnerColor+"22", borderRadius:6*z,
-                        padding:`${2*z}px ${6*z}px`, flexShrink:0
-                      }}>{m.t1won ? "W" : "L"}</div>
-                    </div>
+                    <>
+                      {visibleH2h.map((m, idx) => {
+                        const scoreStr = (m.games||[]).map(g=>`${g.a}–${g.b}`).join("  ");
+                        const winnerColor = m.t1won ? "#50c878" : "#40a0e0";
+                        return (
+                          <div key={m.id} style={{
+                            display:"flex", alignItems:"center", gap:8*z,
+                            padding:`${7*z}px 0`,
+                            borderBottom: idx < visibleH2h.length - 1 ? `1px solid ${theme.border}` : "none"
+                          }}>
+                            <div style={{
+                              width:3*z, alignSelf:"stretch", borderRadius:2*z,
+                              background: winnerColor, flexShrink:0
+                            }}/>
+                            <div style={{flex:1, minWidth:0}}>
+                              <div style={{fontSize:12*z, fontWeight:700, color:theme.text}}>
+                                {m.t1won ? t1Name : t2Name} wins
+                              </div>
+                              <div style={{fontSize:11*z, color:theme.sub, marginTop:2*z}}>
+                                {scoreStr} · {fmtDate(m.date)}
+                              </div>
+                            </div>
+                            <div style={{
+                              fontSize:11*z, fontWeight:800, color:winnerColor,
+                              background:winnerColor+"22", borderRadius:6*z,
+                              padding:`${2*z}px ${6*z}px`, flexShrink:0
+                            }}>{m.t1won ? "W" : "L"}</div>
+                          </div>
+                        );
+                      })}
+                      {h2h.matches.length > 8 && (
+                        <button
+                          onClick={() => setExpandedH2hKey(showAllH2h ? null : h2hKey)}
+                          style={{
+                            ...S.btnSecondary,
+                            width: "100%",
+                            marginTop: 10*z,
+                            padding: `${7*z}px ${12*z}px`,
+                            fontSize: 12*z
+                          }}
+                        >
+                          {showAllH2h
+                            ? t("show_less")
+                            : `${t("view_all_matches")} (${h2h.matches.length})`}
+                        </button>
+                      )}
+                    </>
                   );
-                })}
+                })()}
               </>
             )}
           </CollapsibleSec>

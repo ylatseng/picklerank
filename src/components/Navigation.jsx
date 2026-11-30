@@ -28,7 +28,7 @@ export function Header({activeView,nav,profilePlayer,myPlayer,theme,isAdmin,isOw
   } else if (activeView === "changelog") {
     title = "📜 " + t("changelog");
     sub = t("changelog_sub");
-  } else if (activeView === "log" || activeView === "session" || activeView === "compare" || activeView === "kotc" || activeView === "tourney") {
+  } else if (activeView === "log" || activeView === "session" || activeView === "rotation" || activeView === "compare" || activeView === "kotc" || activeView === "tourney") {
     title = "🏓 " + t("matches_tab");
     sub = t("log_sub");
   } else if (activeView === "events") {
@@ -98,12 +98,6 @@ export function Header({activeView,nav,profilePlayer,myPlayer,theme,isAdmin,isOw
           )}
           {activeView==="history" && isAdmin && <button style={S.iconBtn} onClick={()=>nav("trash")} title="Trash">🗑️</button>}
           {activeView==="events"  && isAdmin && <button style={S.iconBtn} onClick={()=>nav("trash")} title="Trash">🗑️</button>}
-          {activeView==="dashboard" && (
-            <>
-              <button style={S.iconBtn} onClick={()=>nav("legends")} title="Legends">ℹ️</button>
-              <button style={S.iconBtn} onClick={()=>nav("stats")} title="Stats">📊</button>
-            </>
-          )}
         </div>
       </div>
     </header>
@@ -123,16 +117,23 @@ export function BottomNav({active,nav,theme,myPlayerId,profileId}) {
   // player has no profile to show, so this is their only remaining path to
   // Settings/Admin tools now that Settings isn't a bottom-nav tab itself.
   const goToProfileTab = () => myPlayerId ? nav("profile", {profileId: myPlayerId}) : nav("settings");
+  const getLastMatchMode = () => {
+    try {
+      const saved = sessionStorage.getItem("matches:lastMode");
+      if (["log", "session", "rotation", "kotc", "tourney", "compare"].includes(saved)) return saved;
+    } catch { /* ignore */ }
+    return "log";
+  };
   return (
     <nav style={S.bottomNav}>
       {tabs.map(tab=>{
-        const isMatchView = ["log", "session", "compare", "kotc", "tourney"].includes(active);
+        const isMatchView = ["log", "session", "rotation", "compare", "kotc", "tourney"].includes(active);
         const isProfileTabActive = tab.id === "profile" &&
           ((active === "profile" && !!myPlayerId && profileId === myPlayerId) || (active === "settings" && !myPlayerId));
         const isActive = isProfileTabActive || (tab.id !== "profile" && (tab.id === active || (tab.id === "matches" && isMatchView)));
 
         const onClick = tab.id === "profile" ? goToProfileTab
-          : () => nav(tab.id === "matches" ? "log" : tab.id, tab.id === "history" ? {historyPlayerId: null} : {});
+          : () => nav(tab.id === "matches" ? getLastMatchMode() : tab.id, tab.id === "history" ? {historyPlayerId: null} : {});
 
         return (
           <button key={tab.id} onClick={onClick} style={{...S.navBtn,...(isActive?{color:theme.accent}:{})}}>
@@ -218,10 +219,11 @@ export function MatchesSubNav({active, nav, theme, players, favoredPlayerIds}) {
   return (
     <div style={{marginBottom:12*z}}>
       {/* Mode tabs */}
-      <div style={{display:"flex", gap:6*z, marginBottom:10*z}}>
+      <div style={{display:"flex", gap:4*z, marginBottom:10*z}}>
         {[
           {id:"log", icon:"➕", label:t("custom")},
           {id:"session", icon:"🔄", label:t("session")},
+          {id:"rotation", icon:"🔁", label:t("rotation")||"Rotation"},
           {id:"kotc", icon:"👑", label:t("kotc")},
           {id:"tourney", icon:"🏆", label:t("tournament")},
           {id:"compare", icon:"⚔️", label:t("h2h")}
@@ -229,8 +231,8 @@ export function MatchesSubNav({active, nav, theme, players, favoredPlayerIds}) {
           const isActive = active === tItem.id;
           return (
             <button key={tItem.id} onClick={()=>nav(tItem.id)}
-              style={{flex:1, background:isActive?theme.card:theme.bg, border:`1px solid ${isActive?theme.accent:theme.border}`, borderRadius:8*z, color:isActive?theme.accent:theme.sub, fontSize:10*z, fontWeight:isActive?800:600, padding:`${8*z}px 0`, cursor:"pointer", transition:"all 0.2s"}}>
-              <div style={{fontSize:16*z, marginBottom:2*z}}>{tItem.icon}</div>
+              style={{flex:1, minWidth:0, background:isActive?theme.card:theme.bg, border:`1px solid ${isActive?theme.accent:theme.border}`, borderRadius:8*z, color:isActive?theme.accent:theme.sub, fontSize:Math.min(9.5*z, 11), fontWeight:isActive?800:600, padding:`${8*z}px ${2*z}px`, cursor:"pointer", transition:"all 0.2s", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>
+              <div style={{fontSize:15*z, marginBottom:2*z}}>{tItem.icon}</div>
               {tItem.label}
             </button>
           );

@@ -88,9 +88,20 @@ export default function Trash({state, set, theme, isAdmin}) {
     const t1 = m.teams?.[0]?.map(getName).join(" & ") || "?";
     const t2 = m.teams?.[1]?.map(getName).join(" & ") || "?";
     const winner = m.winnerTeam === 0 ? t1 : t2;
-    const modeLabel = m.loggedBy === "quick" || m.loggedBy === "quick-session" ? "⚡" :
-      m.mode === "session" ? t("mode_session") : m.mode === "kotc" ? t("kotc") :
-      m.mode === "se" || m.mode === "de" || m.mode === "rr" ? t("tournament") : "";
+    const getTrashMatchMode = (match) => {
+      if (match.loggedBy === "quick" || match.loggedBy === "quick-session") return "⚡";
+      if (match.sysNoteKey === "session_round_note") return t("mode_session");
+      if (match.sysNoteKey === "kotc_match_note") return t("kotc");
+      if (match.sysNoteKey === "tourney_match_note") return t("tournament");
+      if (match.sysNoteKey === "rotation_round_note") return t("rotation");
+      const notes = (match.notes || "").toLowerCase();
+      if (notes.startsWith("session")) return t("mode_session");
+      if (notes.startsWith("king of the court")) return t("kotc");
+      if (notes.startsWith("single elimination") || notes.startsWith("double elimination") || notes.startsWith("round robin")) return t("tournament");
+      if (notes.startsWith("rotation")) return t("rotation");
+      return "";
+    };
+    const modeLabel = getTrashMatchMode(m);
     return (
       <div>
         <div style={{fontWeight:700, fontSize:13*z, color:theme.text, marginBottom:4*z}}>

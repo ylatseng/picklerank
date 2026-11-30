@@ -15,7 +15,7 @@ import Changelog from './views/Changelog.jsx';
 import Events from './views/Events.jsx';
 import QuickLog from './views/QuickLog.jsx';
 
-import { LogMatch, SessionMode, KingOfCourt, TournamentMode } from './views/MatchModes.jsx';
+import { LogMatch, SessionMode, RotationMode, KingOfCourt, TournamentMode } from './views/MatchModes.jsx';
 import { Sel, Err } from './components/Shared.jsx';
 
 // Engine & Components
@@ -34,6 +34,10 @@ import { Header, BottomNav } from './components/Navigation.jsx';
 // this length (oldest entries drop off) — was 50, raised since page-view
 // tracking now shares the same array-append pattern and fills up faster.
 const ACTIVITY_LOG_CAP = 200;
+
+// Measured full save pipeline (replayAllMatches + computeStats across 40 players):
+// 500m ≈ 7ms, 1000m ≈ 9ms, 2000m ≈ 15ms, 5000m ≈ 38ms — comfortably under 100ms.
+export const LARGE_DATASET_THRESHOLD = 5000;
 
 // ── Draggable Quick Log Floater — proper component so hooks are valid ────────
 function DraggableFloater({ theme, onOpen }) {
@@ -462,6 +466,9 @@ export default function App() {
   const [historyFilterCount, setHistoryFilterCount] = useState(0);
   useEffect(() => {
     if (activeView !== "history") setHistoryFilterOpen(false);
+    if (["log", "session", "rotation", "kotc", "tourney", "compare"].includes(activeView)) {
+      try { sessionStorage.setItem("matches:lastMode", activeView); } catch { /* ignore */ }
+    }
   }, [activeView]);
   // Back-navigation history — lets any "‹ back" button return to whatever
   // screen the person actually came from, instead of a hardcoded destination
@@ -472,6 +479,9 @@ export default function App() {
   // ── Undo last match ────────────────────────────────────────────────────────
   // Store the last logged match IDs in a ref (no re-render needed), plus
   // an undo toast visible for 30 seconds. Undo removes those matches by ID.
+  const undoIdsRef = useRef([]);
+  const undoTimerRef = useRef(null);
+  const [undoToast, setUndoToast] = useState(null);
   const [showQuickLog, setShowQuickLog] = useState(false);
   const [quickLogPrefill, setQuickLogPrefill] = useState(null);
 
@@ -867,9 +877,40 @@ export default function App() {
     return () => window.removeEventListener('pwa-update-available', onUpdate);
   }, []);
 
-  // Undo removed — use History tab to edit or delete matches
+  // Show a 30-second Undo toast after any match/session/KOTC/tournament log.
+  // A new log replaces any toast already showing; Undo removes the logged
+  // match IDs directly from state.matches so ratings recalculate via replay.
+  const showUndo = useCallback((ids, label) => {
+    if (!ids || !ids.length) return;
+    undoIdsRef.current = ids;
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndoToast({ label: label || t("undo_match") || "Match logged" });
+    undoTimerRef.current = setTimeout(() => {
+      undoIdsRef.current = [];
+      undoTimerRef.current = null;
+      setUndoToast(null);
+    }, 30000);
+  }, []);
 
-  const showUndo = undefined;
+  const handleUndo = useCallback(() => {
+    const ids = undoIdsRef.current;
+    if (!ids || !ids.length) return;
+    const idSet = new Set(ids);
+    setShared(s => ({ ...s, matches: (s.matches || []).filter(m => !idSet.has(m.id)) }));
+    undoIdsRef.current = [];
+    if (undoTimerRef.current) { clearTimeout(undoTimerRef.current); undoTimerRef.current = null; }
+    setUndoToast(null);
+  }, [setShared]);
+
+  const dismissUndo = useCallback(() => {
+    undoIdsRef.current = [];
+    if (undoTimerRef.current) { clearTimeout(undoTimerRef.current); undoTimerRef.current = null; }
+    setUndoToast(null);
+  }, []);
+
+  useEffect(() => () => {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+  }, []);
 
   const setUserSettings = useCallback((updater) => {
     setUser(prev => {
@@ -993,8 +1034,8 @@ export default function App() {
   const { players = [], matches = [] } = state;
   const { derivedPlayers, derivedMatches } = useMemo(() => replayAllMatches(players, matches), [players, matches]);
   const stats = useMemo(() => computeStats(derivedPlayers, derivedMatches),[derivedPlayers, derivedMatches]);
-  // Flag for large datasets — replay is O(n²) and can get slow above ~200 matches
-  const isLargeDataset = matches.length > 150;
+  // Flag for large datasets when match count exceeds the measured pipeline threshold
+  const isLargeDataset = matches.length > LARGE_DATASET_THRESHOLD;
 
   // ── Per-user overrides injected into shared state ────────────────────────
   // Stars are keyed by the logged-in player's ID so each person on the same
@@ -1330,9 +1371,10 @@ export default function App() {
               historyFilterOpen={historyFilterOpen} historyFilterCount={historyFilterCount}
               onToggleHistoryFilter={() => setHistoryFilterOpen(v => !v)}/>
             <main style={makeS(theme).main}>
-              {activeView==="dashboard" && <Dashboard players={leaderboard} rawStats={stats} state={appState} matches={derivedMatches} nav={nav} theme={theme} set={setShared} format={state.leaderboardFormat} user={user} setUser={setUserSettings}/>}
-              {activeView==="log"       && <LogMatch state={appState} players={stats} set={setShared} nav={nav} theme={theme} user={user} showUndo={showUndo} />}
-              {activeView==="session"   && <SessionMode players={stats} state={appState} set={setShared} nav={nav} theme={theme} isAdmin={user.isAdmin} user={user} showUndo={showUndo} />}
+              {activeView==="dashboard" && <Dashboard players={leaderboard} rawStats={stats} state={appState} matches={derivedMatches} nav={nav} theme={theme} set={setShared} format={state.leaderboardFormat} user={user} setUser={setUserSettings} isLargeDataset={isLargeDataset}/>}
+              {activeView==="log"       && <LogMatch state={appState} players={stats} derivedPlayers={derivedPlayers} derivedMatches={derivedMatches} set={setShared} nav={nav} theme={theme} user={user} showUndo={showUndo} />}
+              {activeView==="session"   && <SessionMode players={stats} derivedPlayers={derivedPlayers} derivedMatches={derivedMatches} state={appState} set={setShared} nav={nav} theme={theme} isAdmin={user.isAdmin} user={user} showUndo={showUndo} />}
+              {activeView==="rotation"  && <RotationMode players={stats} derivedPlayers={derivedPlayers} derivedMatches={derivedMatches} state={appState} set={setShared} nav={nav} theme={theme} isAdmin={user.isAdmin} user={user} showUndo={showUndo} />}
               {activeView==="kotc"      && <KingOfCourt players={stats} state={appState} set={setShared} nav={nav} theme={theme} isAdmin={user.isAdmin} user={user} showUndo={showUndo} />}
               {activeView==="tourney"   && <TournamentMode players={stats} state={appState} set={setShared} nav={nav} theme={theme} isAdmin={user.isAdmin} user={user} showUndo={showUndo} />}
               {activeView==="compare"   && <Compare players={stats} matches={derivedMatches} compareIds={state.compareIds || []} set={setShared} nav={nav} theme={theme} state={appState} user={user}/>}
@@ -1360,7 +1402,7 @@ export default function App() {
                 }}
               />}
               {activeView==="profile"   && profilePlayer && <Profile player={profilePlayer} matches={derivedMatches} players={stats} nav={nav} set={setShared} theme={theme} isAdmin={user.isAdmin} user={user} setUser={setUserSettings} state={appState}/>}
-              {activeView==="stats"     && <StatsView players={stats} matches={derivedMatches} nav={nav} theme={theme} user={user}/>}
+              {activeView==="stats"     && <StatsView players={stats} matches={derivedMatches} nav={nav} theme={theme} user={user} format={state.leaderboardFormat}/>}
               {activeView==="settings"  && <Settings state={appState} user={user} setShared={setShared} setUser={setUserSettings} nav={nav} theme={theme} matchCount={matches.length} isLargeDataset={isLargeDataset}/>}
               {activeView==="trash"     && <Trash state={appState} set={setShared} theme={theme} isAdmin={user.isAdmin} />}
               {activeView==="legends"   && <Legends theme={theme} />}
@@ -1393,6 +1435,53 @@ export default function App() {
                 user={user}
                 onClose={() => { setShowQuickLog(false); setQuickLogPrefill(null); }}
               />
+            )}
+
+            {/* ── Undo toast — fixed at bottom above Quick Log modal (zIndex 3000) ── */}
+            {undoToast && (
+              <div style={{
+                position:"fixed",
+                left:12, right:12,
+                bottom:"calc(16px + env(safe-area-inset-bottom, 0px))",
+                maxWidth:456, margin:"0 auto",
+                zIndex:3100,
+                background:theme.card,
+                border:`1.5px solid ${theme.accent}`,
+                borderRadius:12*(theme.zoom||1),
+                padding:`${10*(theme.zoom||1)}px ${12*(theme.zoom||1)}px`,
+                boxShadow:"0 6px 24px rgba(0,0,0,0.45)",
+                display:"flex", alignItems:"center", justifyContent:"space-between", gap:10*(theme.zoom||1)
+              }}>
+                <span style={{
+                  fontSize:13*(theme.zoom||1), fontWeight:700, color:theme.text,
+                  flex:1, minWidth:0, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"
+                }}>
+                  ✅ {undoToast.label}
+                </span>
+                <button
+                  onClick={handleUndo}
+                  style={{
+                    background:theme.accent, border:"none", borderRadius:8*(theme.zoom||1),
+                    color: theme.invert ? "#fff" : "#0d1a10",
+                    fontSize:12*(theme.zoom||1), fontWeight:800,
+                    padding:`${6*(theme.zoom||1)}px ${12*(theme.zoom||1)}px`,
+                    cursor:"pointer", flexShrink:0
+                  }}
+                >
+                  ↩ {t("undo")||"Undo"}
+                </button>
+                <button
+                  onClick={dismissUndo}
+                  aria-label="Dismiss"
+                  style={{
+                    background:"transparent", border:"none", color:theme.sub,
+                    fontSize:14*(theme.zoom||1), padding:`0 ${2*(theme.zoom||1)}px`,
+                    cursor:"pointer", flexShrink:0
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
             )}
 
             {/* ── App update overlay — full-screen and blocking, shown right before the
