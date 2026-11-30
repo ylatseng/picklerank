@@ -5,6 +5,7 @@ import { Sec, CollapsibleSec, Empty, Err, Sel, PlayerPicker, MatchEloBreakdown, 
 import { usePersistentFormState } from '../hooks.js';
 import { MatchesSubNav } from '../components/Navigation.jsx';
 import { generateRotation, deriveRoundRobinStandings, formatAvgDiff } from '../rotation.js';
+import { formatRoundClockTime, doesPlayerPlayInRound, deriveByPlayerPlan } from '../rotationPlanHelpers.js';
 
 // Tiny inline form indicator: shows last 3 results as W/L badges
 function FormDots({ pid, matches, z = 1 }) {
@@ -2333,6 +2334,10 @@ export function RotationMode({ players, derivedPlayers, derivedMatches, state, s
     return { ...baseSummary, standings, rotationNum: sumRotNum, modeTitle };
   }, [pendingSummary, derivedMatches, derivedPlayers, players]);
   const [copiedMsg, setCopiedMsg] = useState("");
+  // Plan view ephemeral UI state (intentionally not persisted — resets when leaving plan view)
+  const [planViewMode, setPlanViewMode] = useState("round"); // "round" | "player"
+  const [highlightedPlayerId, setHighlightedPlayerId] = useState(null);
+  const [expandedSitRounds, setExpandedSitRounds] = useState({});
 
   // Reconcile persisted loggedByRound against state.matches (source of truth: never re-log, reflect Undo/History edits)
   const reconciled = useMemo(() => {
@@ -2398,6 +2403,9 @@ export function RotationMode({ players, derivedPlayers, derivedMatches, state, s
     clearVenue();
     clearNotes();
     setSwapPickIdx(null);
+    setPlanViewMode("round");
+    setHighlightedPlayerId(null);
+    setExpandedSitRounds({});
     setErr("");
     setCopiedMsg("");
   };
@@ -2451,6 +2459,9 @@ export function RotationMode({ players, derivedPlayers, derivedMatches, state, s
   // Discard any generated plan whenever any setup input changes
   const discardPlan = () => {
     setPlan(null);
+    setPlanViewMode("round");
+    setHighlightedPlayerId(null);
+    setExpandedSitRounds({});
     setErr("");
     setSwapPickIdx(null);
   };
@@ -2543,6 +2554,10 @@ export function RotationMode({ players, derivedPlayers, derivedMatches, state, s
       }
       return;
     }
+    setBaseTime(Date.now());
+    setPlanViewMode("round");
+    setHighlightedPlayerId(null);
+    setExpandedSitRounds({});
     setPlan(res.schedule);
     setStep("plan");
   };
@@ -2564,6 +2579,9 @@ export function RotationMode({ players, derivedPlayers, derivedMatches, state, s
         .map(p => ({ id: p.id, ratingDoubles: p.ratingDoubles }))
     );
     setPendingSummary(null);
+    setPlanViewMode("round");
+    setHighlightedPlayerId(null);
+    setExpandedSitRounds({});
     setErr("");
     setStep("play");
   };
@@ -3034,6 +3052,46 @@ export function RotationMode({ players, derivedPlayers, derivedMatches, state, s
         const maxS = Math.max(...pStats.map(x => x.sitOuts));
         const playsText = minG === maxG ? `${minG}` : `${minG}–${maxG}`;
         const sitsText = minS === maxS ? `${minS}` : `${minS}–${maxS}`;
+        const hasHighlight = highlightedPlayerId !== null;
+        const highlightedRoundCount = hasHighlight
+          ? plan.roundsList.filter(r => doesPlayerPlayInRound(r, highlightedPlayerId)).length
+          : 0;
+        const toggleHighlight = (pid) => {
+          setHighlightedPlayerId(prev => (prev === pid ? null : pid));
+        };
+        const toggleSitRound = (roundNum) => {
+          setExpandedSitRounds(prev => ({ ...prev, [roundNum]: !prev[roundNum] }));
+        };
+        const renderTappableTeam = (teamIds) => teamIds.map((pid, idx) => {
+          const isPicked = highlightedPlayerId === pid;
+          return (
+            <React.Fragment key={pid}>
+              {idx > 0 && <span style={{ color: theme.sub, fontWeight: 400 }}> &amp; </span>}
+              <button
+                type="button"
+                onClick={() => toggleHighlight(pid)}
+                style={{
+                  display: "inline",
+                  background: isPicked ? theme.accent + "38" : "transparent",
+                  border: "none",
+                  borderRadius: 4 * z,
+                  padding: isPicked ? `0 ${3 * z}px` : 0,
+                  margin: 0,
+                  font: "inherit",
+                  fontWeight: isPicked ? 800 : 600,
+                  color: isPicked ? theme.accent : theme.text,
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                {getShortName(pid)}
+              </button>
+            </React.Fragment>
+          );
+        });
+        const byPlayerRows = planViewMode === "player"
+          ? deriveByPlayerPlan(plan, selectedIds, baseTime, minutesPerGame)
+          : [];
 
         return (
           <>
@@ -3051,45 +3109,344 @@ export function RotationMode({ players, derivedPlayers, derivedMatches, state, s
                 Each player plays <strong>{playsText}</strong>, sits <strong>{sitsText}</strong> · {plan.courtsUsed} court{plan.courtsUsed > 1 ? "s" : ""} · Play to {winTo} · {t("rotation_avg_gap") || "Avg gap"} <strong>{(plan.summary?.avgGap ?? 0).toFixed(2)}</strong>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 * z }}>
-                {plan.roundsList.map(r => (
-                  <div key={r.roundNumber} style={{
-                    background: theme.bg,
-                    border: `1px solid ${theme.border}`,
-                    borderRadius: 8 * z,
-                    padding: `${7 * z}px ${9 * z}px`,
-                    fontSize: 11.5 * z,
-                  }}>
-                    <div style={{ display: "flex", alignItems: "baseline", gap: 6 * z, flexWrap: "wrap" }}>
-                      <span style={{ fontWeight: 800, color: theme.accent, flexShrink: 0 }}>Round {r.roundNumber}</span>
-                      <span style={{ color: theme.sub }}>—</span>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        {r.courts.map(c => (
-                          <div key={c.courtNumber} style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 6 * z, color: theme.text, fontWeight: 600, lineHeight: 1.4 }}>
-                            <span style={{ minWidth: 0 }}>
-                              {r.courts.length > 1 && <span style={{ color: theme.sub, fontSize: 10 * z, marginRight: 4 * z }}>C{c.courtNumber}:</span>}
-                              {c.teamA.map(getShortName).join(" & ")} <span style={{ color: theme.sub, fontWeight: 400 }}>vs</span> {c.teamB.map(getShortName).join(" & ")}
+              {/* Segmented By round | By player toggle */}
+              <div style={{
+                display: "flex",
+                gap: 4 * z,
+                background: theme.bg,
+                border: `1px solid ${theme.border}`,
+                borderRadius: 10 * z,
+                padding: 3 * z,
+                marginBottom: 10 * z,
+              }}>
+                {[
+                  { id: "round",  label: t("rotation_by_round") || "By round" },
+                  { id: "player", label: t("rotation_by_player") || "By player" },
+                ].map(tab => {
+                  const active = planViewMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setPlanViewMode(tab.id)}
+                      style={{
+                        flex: 1,
+                        textAlign: "center",
+                        padding: `${6 * z}px ${8 * z}px`,
+                        borderRadius: 8 * z,
+                        fontSize: 11.5 * z,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        border: "none",
+                        background: active ? theme.accent + "22" : "transparent",
+                        color: active ? theme.accent : theme.sub,
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {planViewMode === "round" && (
+                <>
+                  {hasHighlight && (
+                    <div style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8 * z,
+                      background: theme.accent + "1f",
+                      border: `1px solid ${theme.accent}73`,
+                      borderRadius: 8 * z,
+                      padding: `${6 * z}px ${10 * z}px`,
+                      marginBottom: 8 * z,
+                      fontSize: 11 * z,
+                    }}>
+                      <span style={{ color: theme.accent, fontWeight: 700, minWidth: 0, wordBreak: "break-word" }}>
+                        {getShortName(highlightedPlayerId)} · {highlightedRoundCount}/{plan.rounds} {t("rounds_lbl") || "rounds"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setHighlightedPlayerId(null)}
+                        style={{
+                          background: "transparent",
+                          border: `1px solid ${theme.accent}8c`,
+                          borderRadius: 6 * z,
+                          padding: `${2 * z}px ${8 * z}px`,
+                          fontSize: 10.5 * z,
+                          fontWeight: 700,
+                          color: theme.accent,
+                          cursor: "pointer",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {t("clear") || "Clear"}
+                      </button>
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 * z }}>
+                    {plan.roundsList.map(r => {
+                      const isHighlightedRound = hasHighlight && doesPlayerPlayInRound(r, highlightedPlayerId);
+                      const isDimmedRound = hasHighlight && !isHighlightedRound;
+                      const timeLabel = formatRoundClockTime(baseTime, r.roundNumber, minutesPerGame);
+                      const isSitExpanded = !!expandedSitRounds[r.roundNumber];
+
+                      return (
+                        <div
+                          key={r.roundNumber}
+                          style={{
+                            background: isHighlightedRound ? theme.accent + "1a" : theme.bg,
+                            border: isHighlightedRound ? `1.5px solid ${theme.accent}` : `1px solid ${theme.border}`,
+                            boxShadow: isHighlightedRound ? `0 0 0 1px ${theme.accent}4d` : "none",
+                            borderRadius: 10 * z,
+                            padding: `${9 * z}px ${11 * z}px`,
+                            fontSize: 12 * z,
+                            opacity: isDimmedRound ? 0.42 : 1,
+                            transition: "opacity 0.15s ease, border-color 0.15s ease",
+                            boxSizing: "border-box",
+                            minWidth: 0,
+                            overflow: "hidden",
+                          }}
+                        >
+                          {/* Round header: Round N on left, clock start time on right */}
+                          <div style={{
+                            display: "flex",
+                            alignItems: "baseline",
+                            justifyContent: "space-between",
+                            gap: 8 * z,
+                            marginBottom: 6 * z,
+                          }}>
+                            <span style={{
+                              fontWeight: 800,
+                              fontSize: 12 * z,
+                              color: theme.accent,
+                            }}>
+                              Round {r.roundNumber}
                             </span>
-                            <span style={{ fontSize: 10 * z, color: theme.sub, fontWeight: 500, flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>
-                              {t("rotation_gap") || "gap"} {(c.gap ?? 0).toFixed(2)}
+                            {timeLabel && (
+                              <span style={{
+                                fontSize: 11 * z,
+                                fontWeight: 600,
+                                color: theme.sub,
+                                fontVariantNumeric: "tabular-nums",
+                              }}>
+                                {timeLabel}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Stacked matchup blocks — one per court */}
+                          <div style={{ display: "flex", flexDirection: "column", gap: 6 * z }}>
+                            {r.courts.map((c, ci) => (
+                              <div
+                                key={c.courtNumber}
+                                style={{
+                                  minWidth: 0,
+                                  paddingTop: ci > 0 ? 6 * z : 0,
+                                  borderTop: ci > 0 ? `1px solid ${theme.border}` : "none",
+                                }}
+                              >
+                                {r.courts.length > 1 && (
+                                  <div style={{
+                                    fontSize: 10 * z,
+                                    fontWeight: 700,
+                                    color: theme.sub,
+                                    marginBottom: 2 * z,
+                                    textTransform: "uppercase",
+                                    letterSpacing: "0.4px",
+                                  }}>
+                                    Court {c.courtNumber}
+                                  </div>
+                                )}
+                                <div style={{
+                                  lineHeight: 1.4,
+                                  color: theme.text,
+                                  fontWeight: 600,
+                                  wordBreak: "break-word",
+                                }}>
+                                  {renderTappableTeam(c.teamA)}
+                                </div>
+                                <div style={{
+                                  lineHeight: 1.4,
+                                  color: theme.text,
+                                  fontWeight: 600,
+                                  marginTop: 2 * z,
+                                  wordBreak: "break-word",
+                                }}>
+                                  <span style={{
+                                    fontSize: 10.5 * z,
+                                    color: theme.sub,
+                                    fontWeight: 500,
+                                    marginRight: 4 * z,
+                                  }}>
+                                    vs
+                                  </span>
+                                  {renderTappableTeam(c.teamB)}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Single shared collapsible Sitters section per round */}
+                          {r.sitOuts.length > 0 && (
+                            <div style={{
+                              marginTop: 7 * z,
+                              paddingTop: 6 * z,
+                              borderTop: `1px solid ${theme.border}`,
+                            }}>
+                              <button
+                                type="button"
+                                onClick={() => toggleSitRound(r.roundNumber)}
+                                aria-expanded={isSitExpanded}
+                                style={{
+                                  width: "100%",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: 8 * z,
+                                  background: "transparent",
+                                  border: "none",
+                                  padding: 0,
+                                  cursor: "pointer",
+                                  color: theme.sub,
+                                  fontSize: 11 * z,
+                                  fontWeight: 600,
+                                  textAlign: "left",
+                                }}
+                              >
+                                <span>
+                                  {(t("rotation_sitting_out") || "Sitting out · {count}").replace("{count}", r.sitOuts.length)}
+                                </span>
+                                <span style={{ fontSize: 12 * z, lineHeight: 1 }}>
+                                  {isSitExpanded ? "⌃" : "⌄"}
+                                </span>
+                              </button>
+                              {isSitExpanded && (
+                                <div style={{
+                                  display: "flex",
+                                  flexWrap: "wrap",
+                                  gap: 5 * z,
+                                  marginTop: 6 * z,
+                                }}>
+                                  {r.sitOuts.map(pid => {
+                                    const isPicked = highlightedPlayerId === pid;
+                                    return (
+                                      <button
+                                        key={pid}
+                                        type="button"
+                                        onClick={() => toggleHighlight(pid)}
+                                        style={{
+                                          background: isPicked ? theme.accent + "33" : "rgba(128, 128, 128, 0.14)",
+                                          border: isPicked ? `1px solid ${theme.accent}` : "1px solid transparent",
+                                          borderRadius: 6 * z,
+                                          padding: `${3 * z}px ${7 * z}px`,
+                                          fontSize: 10.5 * z,
+                                          fontWeight: isPicked ? 700 : 500,
+                                          color: isPicked ? theme.accent : theme.sub,
+                                          cursor: "pointer",
+                                          maxWidth: "100%",
+                                          whiteSpace: "normal",
+                                          wordBreak: "break-word",
+                                          textAlign: "left",
+                                        }}
+                                      >
+                                        {getShortName(pid)}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {planViewMode === "player" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 * z }}>
+                  {byPlayerRows.map(row => (
+                    <div
+                      key={row.playerId}
+                      style={{
+                        background: theme.bg,
+                        border: `1px solid ${theme.border}`,
+                        borderRadius: 10 * z,
+                        padding: `${9 * z}px ${11 * z}px`,
+                        boxSizing: "border-box",
+                        minWidth: 0,
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div style={{
+                        display: "flex",
+                        alignItems: "baseline",
+                        justifyContent: "space-between",
+                        gap: 8 * z,
+                        marginBottom: 6 * z,
+                        paddingBottom: 5 * z,
+                        borderBottom: `1px solid ${theme.border}`,
+                      }}>
+                        <span style={{ fontSize: 12.5 * z, fontWeight: 800, color: theme.text, wordBreak: "break-word" }}>
+                          {getShortName(row.playerId)}
+                        </span>
+                        <span style={{ fontSize: 10.5 * z, color: theme.sub, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+                          {row.gamesPlayed}P · {row.sitOuts}S
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 4 * z }}>
+                        {row.entries.map(entry => (
+                          <div
+                            key={entry.roundNumber}
+                            style={{
+                              fontSize: 11 * z,
+                              lineHeight: 1.4,
+                              color: entry.status === "play" ? theme.text : theme.sub,
+                              wordBreak: "break-word",
+                              minWidth: 0,
+                            }}
+                          >
+                            <span style={{
+                              fontWeight: 700,
+                              color: entry.status === "play" ? theme.accent : theme.sub,
+                              fontVariantNumeric: "tabular-nums",
+                            }}>
+                              R{entry.roundNumber}
+                              {entry.timeLabel ? ` ${entry.timeLabel}` : ""}
+                              {entry.status === "play" && plan.courtsUsed > 1 ? ` C${entry.courtNumber}` : ""}
                             </span>
+                            {entry.status === "play" ? (
+                              <>
+                                <span style={{ color: theme.sub }}> — with </span>
+                                <span style={{ fontWeight: 700 }}>{getShortName(entry.partnerId)}</span>
+                                <span style={{ color: theme.sub }}> vs </span>
+                                <span>{entry.opponentIds.map(getShortName).join(" & ")}</span>
+                              </>
+                            ) : (
+                              <span> — sits</span>
+                            )}
                           </div>
                         ))}
                       </div>
-                      {r.sitOuts.length > 0 && (
-                        <span style={{ fontSize: 10.5 * z, color: theme.sub, flexShrink: 0 }}>
-                          Sits: {r.sitOuts.map(getShortName).join(", ")}
-                        </span>
-                      )}
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </Sec>
 
             <div style={{ display: "flex", gap: 8 * z }}>
               <button
-                onClick={() => { setPlan(null); setStep("setup"); }}
+                onClick={() => {
+                  setPlan(null);
+                  setPlanViewMode("round");
+                  setHighlightedPlayerId(null);
+                  setExpandedSitRounds({});
+                  setStep("setup");
+                }}
                 style={{ ...S.btnSecondary, flex: 1, marginTop: 0 }}
               >
                 ← Edit

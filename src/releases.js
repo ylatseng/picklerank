@@ -1,9 +1,20 @@
 // src/releases.js
 // ─── Version & Changelog ──────────────────────────────────────────────────────
-export const APP_VERSION = "2.2.112";
+export const APP_VERSION = "2.2.113";
 export const APP_UPDATED = "2026-11-30";
 
 export const RELEASES = [
+    {
+    version: "2.2.113",
+    date: "2026-11-30",
+    title: "Rotation Plan View Redesign: Stacked Matchups, Collapsible Sitters, Tap-to-Highlight & By-Player View",
+    changes: [
+      "✨ IMPROVED: Redesigned Rotation Plan round cards with stacked two-line matchups, round start clock times in the header (removing the per-court gap clutter while keeping the plan's average gap in the summary), and a collapsible \"Sitting out · N\" chip drawer that wraps cleanly on narrow screens with no clipped names.",
+      "✨ IMPROVED: Added tap-to-highlight on any player name in the Rotation Plan (matched strictly by player ID, with a Clear button) to spotlight every round where that player plays.",
+      "✨ IMPROVED: Added a By round / By player toggle in the Rotation Plan so anyone can scan their full personal schedule and sit-out rounds at a glance.",
+      "🐛 FIX: Rotation Plan highlight styling now follows the active theme accent, and round clock times omit the time label instead of falling back to mount time when baseTime is unset.",
+    ]
+    },
     {
     version: "2.2.112",
     date: "2026-11-30",

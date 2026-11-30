@@ -10,6 +10,7 @@ import {
   groupMatchesIntoEvents, getSessionNum,
 } from '../engine.js';
 import { generateRotation, computeCourtGap } from '../rotation.js';
+import { getRoundStartTimeMs, formatRoundClockTime, doesPlayerPlayInRound, deriveByPlayerPlan } from '../rotationPlanHelpers.js';
 
 // ── Harness ───────────────────────────────────────────────────────────────────
 let _results = [];
@@ -334,6 +335,7 @@ export function runAllTests() {
     ["Large Dataset",    testLargeDatasetPerformance],
     ["Rotation Balance", testRotationBalanceAndVariety],
     ["Rotation Follow-Ups", testRotationFollowUps],
+    ["Rotation Plan View", testRotationPlanView],
   ];
   for (const [name, fn] of suites) {
     try { fn(); }
@@ -715,4 +717,104 @@ function testRotationFollowUps() {
     expectEq(`Fix 5: Full 5p fallback (${blk}) sets relaxationUsed === true`,
       forced.schedule?.relaxationUsed, true);
   }
+}
+
+// ── Suite 16: Rotation Plan View (2.2.113) ────────────────────────────────────
+function testRotationPlanView() {
+  suite("Rotation Plan View");
+
+  // 1. Highlight matching strictly by player id (two Allens must never cross-highlight)
+  const allenT = { id: "p_allen_t", name: "Allen T." };
+  const allenM = { id: "p_allen_m", name: "Allen M." };
+  const smallRounds = [
+    {
+      roundNumber: 1,
+      courts: [{ courtNumber: 1, teamA: [allenT.id, "p_archer"], teamB: ["p_jia", "p_leslie_j"], gap: 0.1 }],
+      sitOuts: [allenM.id, "p_grace"],
+    },
+    {
+      roundNumber: 2,
+      courts: [{ courtNumber: 1, teamA: [allenM.id, "p_grace"], teamB: ["p_jia", "p_archer"], gap: 0.2 }],
+      sitOuts: [allenT.id, "p_leslie_j"],
+    },
+  ];
+  expect("Highlight by id: Allen T. plays in R1", doesPlayerPlayInRound(smallRounds[0], allenT.id));
+  expect("Highlight by id: Allen T. does NOT cross-highlight in R2 (where Allen M. plays)",
+    !doesPlayerPlayInRound(smallRounds[1], allenT.id));
+  expect("Highlight by id: Allen M. does NOT cross-highlight in R1 (where Allen T. plays)",
+    !doesPlayerPlayInRound(smallRounds[0], allenM.id));
+  expect("Highlight by id: Allen M. plays in R2", doesPlayerPlayInRound(smallRounds[1], allenM.id));
+
+  // 2. Clock-time derivation from a fixed baseTime (local 7:00 PM)
+  const fixedBase = new Date(2026, 10, 30, 19, 0, 0, 0).getTime();
+  expectEq("Clock ms R1 = baseTime", getRoundStartTimeMs(fixedBase, 1, 10), fixedBase);
+  expectEq("Clock ms R2 = baseTime + 10m", getRoundStartTimeMs(fixedBase, 2, 10), fixedBase + 10 * 60000);
+  expectEq("Clock ms R3 = baseTime + 20m", getRoundStartTimeMs(fixedBase, 3, 10), fixedBase + 20 * 60000);
+  expectEq("Clock ms R4 at 15m/game = baseTime + 45m", getRoundStartTimeMs(fixedBase, 4, 15), fixedBase + 45 * 60000);
+  const t1 = formatRoundClockTime(fixedBase, 1, 10, "en-US");
+  const t2 = formatRoundClockTime(fixedBase, 2, 10, "en-US");
+  const t3 = formatRoundClockTime(fixedBase, 3, 10, "en-US");
+  expect("Clock format R1 is 7:00 PM", /7:00\s*PM/i.test(t1), `got ${t1}`);
+  expect("Clock format R2 is 7:10 PM", /7:10\s*PM/i.test(t2), `got ${t2}`);
+  expect("Clock format R3 is 7:20 PM", /7:20\s*PM/i.test(t3), `got ${t3}`);
+
+  // 3. By-player derivation on the small known 2-round plan
+  const smallPlan = { rounds: 2, courtsUsed: 1, roundsList: smallRounds };
+  const smallOrder = [allenT.id, allenM.id, "p_archer", "p_jia", "p_leslie_j", "p_grace"];
+  const byPlayerSmall = deriveByPlayerPlan(smallPlan, smallOrder, fixedBase, 10, "en-US");
+  expectEq("By-player small plan preserves selection order",
+    byPlayerSmall.map(r => r.playerId).join(","), smallOrder.join(","));
+  const allenTRow = byPlayerSmall[0];
+  expectEq("By-player Allen T.: R1 status is play", allenTRow.entries[0].status, "play");
+  expectEq("By-player Allen T.: R1 partner is p_archer", allenTRow.entries[0].partnerId, "p_archer");
+  expectEq("By-player Allen T.: R1 opponents are p_jia,p_leslie_j", allenTRow.entries[0].opponentIds.join(","), "p_jia,p_leslie_j");
+  expectEq("By-player Allen T.: R1 timeLabel matches 7:00 PM", allenTRow.entries[0].timeLabel, t1);
+  expectEq("By-player Allen T.: R2 status is sit", allenTRow.entries[1].status, "sit");
+  expectEq("By-player Allen T.: R2 timeLabel matches 7:10 PM", allenTRow.entries[1].timeLabel, t2);
+
+  // 4. By-player rows match round cards for Rounds 1–3 of 12-player / 1-court / Full plan (15 rounds, 8 sitters/round)
+  const ids12 = [
+    "p_allen_t", "p_allen_m", "p_leslie_t", "p_leslie_j",
+    "p_archer", "p_jia", "p_grace", "p_brian",
+    "p_karen", "p_taka", "p_lily", "p_terry",
+  ];
+  const full12 = generateRotation({
+    playerIds: ids12, courtCount: 1, totalMinutes: 180, minutesPerGame: 10, mode: "full",
+  });
+  expect("12p/1c Full generates 15 rounds with 8 sitters per round",
+    full12.ok && full12.schedule.rounds === 15 && full12.schedule.roundsList.every(r => r.sitOuts.length === 8));
+  const byPlayer12 = deriveByPlayerPlan(full12.schedule, ids12, fixedBase, 10, "en-US");
+  let r1to3ExactMatch = true;
+  for (let ri = 0; ri < 3; ri++) {
+    const round = full12.schedule.roundsList[ri];
+    const court = round.courts[0];
+    const expectedTime = formatRoundClockTime(fixedBase, round.roundNumber, 10, "en-US");
+    for (const row of byPlayer12) {
+      const entry = row.entries[ri];
+      if (entry.timeLabel !== expectedTime) r1to3ExactMatch = false;
+      const inA = court.teamA.includes(row.playerId);
+      const inB = court.teamB.includes(row.playerId);
+      if (inA) {
+        if (entry.status !== "play" || entry.partnerId !== court.teamA.find(x => x !== row.playerId) ||
+            entry.opponentIds.join(",") !== court.teamB.join(",")) r1to3ExactMatch = false;
+      } else if (inB) {
+        if (entry.status !== "play" || entry.partnerId !== court.teamB.find(x => x !== row.playerId) ||
+            entry.opponentIds.join(",") !== court.teamA.join(",")) r1to3ExactMatch = false;
+      } else {
+        if (entry.status !== "sit" || !round.sitOuts.includes(row.playerId)) r1to3ExactMatch = false;
+      }
+    }
+  }
+  expect("By-player rows match 12-player Full round cards for Rounds 1–3", r1to3ExactMatch);
+
+  // 5. All new Plan view translation keys + clear exist in all 4 locales
+  const savedLang = getLang();
+  for (const lang of ["en", "zh_tw", "zh_hk", "zh_cn"]) {
+    setLang(lang);
+    expect(`[${lang}] rotation_sitting_out translated`, t("rotation_sitting_out") !== "rotation_sitting_out");
+    expect(`[${lang}] rotation_by_round translated`, t("rotation_by_round") !== "rotation_by_round");
+    expect(`[${lang}] rotation_by_player translated`, t("rotation_by_player") !== "rotation_by_player");
+    expect(`[${lang}] clear translated`, t("clear") !== "clear");
+  }
+  setLang(savedLang);
 }
